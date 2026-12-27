@@ -47,7 +47,7 @@ export type ModelBilling = {
   terms(routes: Pick<ModelRoute, "id" | "type">[]): Promise<Map<string, { value: unknown; label: string }>>;
   quote(terms: unknown, usage: ModelUsage, payload: unknown, phase: "reserve" | "settle"): { amount: string; unit: string } | null;
   before(input: { userId: string; requestId: string; requestHash: string; recoverExisting?: boolean;
-    verifyPayer?(transaction: unknown): Promise<{ userId: string; projectId: string }>;
+    verifyPayer?(transaction: unknown): Promise<{ userId: string; projectId: string; projectName?: string }>;
     route: Pick<ModelRoute, "id" | "type" | "label">; revision: number; terms: unknown; usage: ModelUsage; payload: unknown }): Promise<{ id: string }>;
   claimSubmission(chargeId: string, userId: string, previous?: string): Promise<string | null>;
   after(chargeId: string, userId: string, outcome: ModelOutcome, missingOkay?: boolean, submissionId?: string): Promise<ModelFinalization | undefined>;
@@ -77,7 +77,7 @@ export type ModelGatewayOptions<Upstreams extends ModelMap, Catalogs extends Mod
   billing(): ModelBilling | undefined;
   runEvent?<T>(name: string, data: Readonly<Record<string, unknown>>, action: () => Promise<T>): Promise<T>;
   notifyEvent?(name: string, data: Readonly<Record<string, unknown>>): Promise<void>;
-  payer?(userId: string, projectId: string): Promise<{ verifyPayer(transaction: unknown): Promise<{ userId: string; projectId: string }> }>;
+  payer?(userId: string, projectId: string): Promise<{ verifyPayer(transaction: unknown): Promise<{ userId: string; projectId: string; projectName?: string }> }>;
   adapters: { [K in ModelType]: ModelAdapter<Upstreams[K], Catalogs[K], Cloud> };
   cloud: {
     parse(value: unknown): Cloud;

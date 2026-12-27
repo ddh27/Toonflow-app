@@ -8,6 +8,11 @@ export { registerUser };
 const auth = createAuth(dataDirectory);
 
 // 账号管理模块的 HTTP 适配：管理员新增成员账号、启用或禁用、重置密码、开关自助注册。业务规则在 auth 子包（能力来自基座的账号）。
+export function entitlement(req: Request) {
+  requireAdmin(req);
+  return accessControl(() => auth.entitlement());
+}
+
 export async function createUser(req: Request, userName: string, password: string) {
   requireAdmin(req);
   return accessControl(() => auth.createUser(userName, password));

@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { Request } from "express";
+import { enterpriseEdition } from "@toonflow/multi-tenant-scaffold";
 import { errorFromCause } from "@/lib/responseFormat";
 import { applyDesktopUpdate, checkDesktopUpdate, downloadDesktopUpdate, getDesktopUpdate } from "@/utils/desktop";
 import { databaseWriteBlock, readDatabaseSettings } from "@/utils/database/settings";
@@ -23,7 +24,9 @@ type UpdateState = {
 };
 
 // 所有管理员共用同一次检查。安装只接收已展示的目标版本，不从请求中读取下载地址、摘要或本地路径。
-let state: UpdateState = { phase: "idle" };
+let state: UpdateState = enterpriseEdition
+  ? { phase: "unavailable", message: "企业版由运维人员使用企业发行包或镜像更新。" }
+  : { phase: "idle" };
 let candidate: SitePackage | undefined;
 
 function fail(cause: unknown) {
@@ -91,6 +94,7 @@ async function check(req: Request) {
 
 export function checkSystemUpdate(req: Request) {
   requireAdmin(req);
+  if (enterpriseEdition) return { version: req.app.locals.appVersion, ...state };
   if (["checking", "downloading", "restarting"].includes(state.phase)) conflict("更新操作正在执行，请稍后再试");
   candidate = undefined;
   state = { phase: "checking" };

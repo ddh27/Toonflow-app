@@ -1,16 +1,21 @@
 import { Router } from "express";
 import { z } from "zod";
+import { billingChargeListSchema } from "../../config";
 import { listBillingCharges } from "../index";
 import { validateFields } from "@toonflow/multi-tenant-scaffold/host/lib/middleware";
 import { success } from "@toonflow/multi-tenant-scaffold/host/lib/responseFormat";
 
 export default Router().get("/", validateFields({
+  projectId: billingChargeListSchema.shape.projectId,
+  report: billingChargeListSchema.shape.report,
   search: z.string().max(64).optional(),
   status: z.enum(["all", "reserved", "settled", "released"]).optional(),
   page: z.coerce.number().int().min(1).max(100000000).optional(),
   pageSize: z.coerce.number().int().min(1).max(100).optional(),
 }, "query"), async (req, res) => {
   const result = await listBillingCharges(req, {
+    projectId: req.query.projectId as string | undefined,
+    report: req.query.report as "summary" | "export" | undefined,
     search: (req.query.search as string | undefined) ?? "",
     status: (req.query.status as "all" | "reserved" | "settled" | "released" | undefined) ?? "all",
     page: Number(req.query.page ?? 1),

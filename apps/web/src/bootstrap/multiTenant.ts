@@ -8,7 +8,7 @@ import { registerLanguage } from "@/lib/i18n";
 import { hasTenantModule, tenantProvider, tenantWeb } from "@/pages/multiTenant/modules";
 import moduleUnavailable from "@/pages/multiTenant/moduleUnavailable.vue";
 import type { Session } from "@/stores/multiTenant";
-import { applySite, brandLogo, brandName, cloudStorage, currentUser, customLogo, memberSession, publicWeb, site } from "@/stores/multiTenant";
+import { applySite, brandLogo, brandName, cloudStorage, currentUser, customLogo, enterpriseEdition, memberSession, publicWeb, site } from "@/stores/multiTenant";
 
 function readSession() {
   return http<Session>({ method: "GET", url: "/api/multiTenant/session", headers: { "Accept-Language": locale.value } });
@@ -23,6 +23,7 @@ export async function initializeMultiTenant(): Promise<{ session: Session; app?:
   } catch { /* 存储不可用时不显示原因。 */ }
   currentUser.value = session.user;
   publicWeb.value = session.enabled;
+  enterpriseEdition.value = session.enterpriseEdition === true;
   cloudStorage.value = session.cloudStorage;
   if (!session.enabled) return { session };
 
@@ -90,6 +91,7 @@ export async function initializeMultiTenant(): Promise<{ session: Session; app?:
       notice: !adminPath && maintenance?.enabled ? [maintenance.message || translate("站点维护中，请稍后再来"),
         ...maintenance.endsAt ? [`${translate("预计结束时间")} ${new Intl.DateTimeFormat(locale.value, { dateStyle: "medium", timeStyle: "short" }).format(maintenance.endsAt)}`] : []].join("\n") : "",
     }, {
+      legal: enterpriseEdition.value ? () => h("a", { href: "/openSource.txt", target: "_blank", rel: "noopener noreferrer" }, translate("开源软件声明")) : undefined,
       art: () => imageUrl && imageUrl !== failedImage.value ? h("img", {
         key: imageUrl, src: imageUrl, alt: "",
         onError: () => { failedImage.value = imageUrl; },

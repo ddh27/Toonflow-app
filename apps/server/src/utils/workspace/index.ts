@@ -70,7 +70,10 @@ const cloudReadyRoutes = new Set([...["check", "clone", "processvideo", "process
   ...["generate", "media/generate", "media/price", "media/tasks/status", "media/tasks/cancel"].map(name => `/api/ai/${name}`),
   // 对话：会话记录经 agent/runtime/sessionStore.ts 写进存储；定时任务不在此列。
   // ffmpeg：@toonflow/ffmpeg 经本机临时目录执行再写回存储。
-  "/api/ffmpeg/execute",
+  "/api/ffmpeg/execute", "/api/multitenant/projects/own/saveimage", "/api/multitenant/projects/own/useimage",
+  "/api/multitenant/projects/own/reviews", "/api/multitenant/projects/own/submitreview",
+  "/api/multitenant/projects/own/decidereview", "/api/multitenant/projects/own/delivery",
+  "/api/multitenant/projects/own/previewimage", "/api/multitenant/projects/own/takeimage", "/api/multitenant/projects/own/publishimage",
   ...(isEnabled() ? ["processaudio", "processimage", "processvideo", "previewsubtitles"].map(name => `/api/localmodels/${name}`) : []),
   "/api/agent", ...["answer", "branch", "canvasresult", "command", "create", "get", "list", "mentionsource", "message", "queue", "queue/steer", "rename", "skills", "stop"]
     .map(name => `/api/agent/${name}`)]);

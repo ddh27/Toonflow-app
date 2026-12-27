@@ -1,0 +1,10 @@
+services:
+  studio:
+    environment:
+      TOONFLOW_ADMIN_USER: ${STUDIO_ADMIN:?请指定初始管理员账号}
+      TOONFLOW_ADMIN_PASSWORD_FILE: /run/secrets/initialPassword
+    secrets:
+      - initialPassword
+secrets:
+  initialPassword:
+    file: ${STUDIO_SECRETS:?请指定站点密钥目录}/initialPassword

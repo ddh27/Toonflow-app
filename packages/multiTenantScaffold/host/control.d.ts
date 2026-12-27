@@ -34,5 +34,6 @@ export type HostModule = ModuleService & {
   session?(user: Identity | null): Promise<Record<string, unknown>>;
   overview?(since: number): Promise<Record<string, unknown>>;
   suspension?(): Promise<string | undefined>;
+  auditLoginFailure?(ip: string, status: number): void;
   audit?(req: Request, res: Response, user: Identity, path: string): void;
 };

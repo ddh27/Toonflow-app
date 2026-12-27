@@ -5,6 +5,7 @@
 // 页面这一侧的基座在 admin/（后台外壳、页面版式、账号列表骨架）和 member/（登录页、成员账号页外壳）下，由页面按子路径引用；
 // 服务端只引用这个入口。
 export { openModule } from "./database";
+export { enterpriseEdition } from "./edition";
 export type { ModuleDatabase, ModuleSchema } from "./database";
 export { databaseConnectionSchema, databaseTarget, probeDatabase, useDatabase } from "./connection";
 export type { DatabaseConnection, DatabaseDriver } from "./connection";

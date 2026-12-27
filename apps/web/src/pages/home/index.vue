@@ -18,9 +18,9 @@
           <component :is="section.icon" :size="18" aria-hidden="true" />
           <span class="sidebarText">{{ translate(section.label) }}</span>
         </button>
-        <button v-if="!publicWeb" class="sidebarItem" :class="{ active: activeSection === 'assets' }" type="button" :aria-current="activeSection === 'assets' ? 'page' : undefined" aria-label="素材库" title="素材库" @click="showSection('assets')">
+        <button v-if="!publicWeb || enterpriseEdition" class="sidebarItem" :class="{ active: activeSection === 'assets' }" type="button" :aria-current="activeSection === 'assets' ? 'page' : undefined" :aria-label="enterpriseEdition ? '我的素材' : '素材库'" :title="enterpriseEdition ? '我的素材' : '素材库'" @click="showSection('assets')">
           <icon-library-photo :size="18" aria-hidden="true" />
-          <span class="sidebarText">素材库</span>
+          <span class="sidebarText">{{ enterpriseEdition ? "我的素材" : "素材库" }}</span>
         </button>
         <button v-if="!publicWeb" class="sidebarItem" :class="{ active: activeSection === 'pluginMarket' }" type="button" :aria-current="activeSection === 'pluginMarket' ? 'page' : undefined" aria-label="插件市场" title="插件市场" @click="showSection('pluginMarket')">
           <icon-building-store :size="18" aria-hidden="true" />
@@ -69,6 +69,7 @@
       </div>
     </el-scrollbar>
     <!-- 素材库自带内部滚动，需要确定高度，所以与滚动区占同一格，而不放进滚动区。 -->
+    <projectImages v-if="enterpriseEdition && pageActive && activeSection === 'assets'" class="assetsPanel" />
     <assetsPage v-if="!publicWeb" v-show="activeSection === 'assets'" :active="pageActive && activeSection === 'assets'" />
     <settings ref="settingsDialog" v-model="settingsVisible" />
     <mobileConnect v-if="!publicWeb" v-model="mobileConnectVisible" />
@@ -88,7 +89,7 @@ import { IconHome, IconCompass, IconFolder, IconPuzzle } from "@tabler/icons-vue
 import { findNodeModel } from "@toonflow/nodes-scaffold/nodeAi";
 import type { HomeAdvertisement, HomeAdvertisements } from "@toonflow/contracts/channel";
 import { useWorkspaceStore, type Project } from "@/stores/workspace";
-import { brandLogo, brandName, currentUser, customLogo, publicWeb, site } from "@/stores/multiTenant";
+import { brandLogo, brandName, currentUser, customLogo, enterpriseEdition, publicWeb, site } from "@/stores/multiTenant";
 import { missingModelHint, modelChoices, refreshModelChoices, settingsOpener } from "@/stores/settings";
 import useWorkspaceFiles, { createProject as createServerProject } from "@/lib/workspaceFiles";
 import http from "@/lib/http";
@@ -102,6 +103,7 @@ import homePage from "./pages/home/index.vue";
 import projectsPage from "./pages/projects/index.vue";
 import projectCover from "./pages/projects/projectCover.vue";
 import explorePage from "./pages/explore/index.vue";
+import projectImages from "@/components/projectImages.vue";
 import assetsPage from "./pages/assets/index.vue";
 import trumanMapPage from "./pages/trumanMap/index.vue";
 

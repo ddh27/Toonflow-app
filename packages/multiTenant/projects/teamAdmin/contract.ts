@@ -1,15 +1,17 @@
+export type TeamGrant = { role: "producer" | "editor" | "artist" | "restricted"; projectIds: string[] | null };
 export type TeamItem = {
   id: string; name: string; revision: number;
   ownerUserId: string; ownerName: string; memberCount: number; createdAt: number; disbanded: boolean;
 };
 export type TeamMember = {
-  userId: string; userName: string; limitMicros: number | null;
+  grant: TeamGrant; userId: string; userName: string; limitMicros: number | null;
   spentMicros: number | null; reservedMicros: number | null;
 };
 export type TeamProject = { id: string; name: string; shared: boolean };
 export type TeamDashboard = {
   userId: string;
   team: (Omit<TeamItem, "memberCount" | "createdAt" | "disbanded"> & {
+    permissions: boolean;
     inviteCode?: string;
     members: TeamMember[];
     projects: TeamProject[];

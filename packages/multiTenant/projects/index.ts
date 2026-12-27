@@ -33,7 +33,7 @@ export type ProjectService = ReturnType<typeof createProjects>;
 export type ProjectsOptions = {
   /** 项目文件的根位置：每个项目在其下的「账号编号/项目名」文件夹里。 */
   root(): string;
-  canUseSharedProject?(userId: string, ownerUserId: string, sharingId: string, transaction?: unknown): Promise<boolean>;
+  canAccessProject?(userId: string, ownerUserId: string, sharingId: string, projectId: string, transaction?: unknown): Promise<boolean>;
   /** 彻底删除项目时，删完项目文件、移除登记之前调用，清理宿主自己存放的项目数据（例如生成任务记录）。 */
   purgeData?(projectId: string): Promise<void>;
   /**
@@ -66,7 +66,7 @@ export function createProjects(dataDirectory: string, options: ProjectsOptions) 
     const project = await (await database())?.getProject(id, transaction);
     if (!project || project.deletedAt) return notFound();
     if (project.ownerUserId !== userId && (!project.sharingId ||
-      !await options.canUseSharedProject?.(userId, project.ownerUserId, project.sharingId, transaction))) return notFound();
+      !await options.canAccessProject?.(userId, project.ownerUserId, project.sharingId, id, transaction))) return notFound();
     if (project.transferUntil > Date.now()) fail("项目正在变更，请稍后重试", 409);
     return project;
   }
@@ -151,7 +151,7 @@ export function createProjects(dataDirectory: string, options: ProjectsOptions) 
           const current = await accessProject(userId, id, transaction);
           if (current.ownerVersion !== project.ownerVersion) fail("项目已变更，请重新打开", 409);
           // 账务用实际发起人核对成员累计限额，不能把队长当成操作人。
-          return { userId, projectId: id };
+          return { userId, projectId: id, projectName: current.name };
         },
       };
     },

@@ -5,7 +5,28 @@ import type { Kysely, Selectable, SqlBool } from "@toonflow/multi-tenant-scaffol
 import type { ModuleSchema } from "@toonflow/multi-tenant-scaffold";
 
 // 项目模块自己的表、迁移和查询。
+export type ProjectImage = {
+  projectId: string; versionId: string; assetId: string; version: number;
+  sourceProjectId: string; sourceName: string; userId: string; name: string;
+  category: string; tags: string; digest: string; mimeType: string; bytes: number;
+  publicationId: string | null;
+  state: "pending" | "ready" | "failed"; createdAt: number;
+};
+
+type Publication = {
+  id: string; teamId: string; sharingId: string; ownerId: string; projectId: string; versionId: string;
+  publishedAt: number; withdrawnAt: number;
+};
+export type Review = {
+  projectId: string; id: string; version: number; title: string; digest: string; bytes: number;
+  assets: string; submittedBy: string; submittedAt: number; status: "pending" | "returned" | "approved";
+  decidedBy: string | null; decidedAt: number; note: string; timeMs: number;
+};
 type Tables = {
+  multiTenantReview: Review;
+  multiTenantImagePublication: Publication;
+  multiTenantImageUse: { id: string; publicationId: string; userId: string; targetId: string; usedAt: number };
+  multiTenantProjectImage: ProjectImage;
   // 项目登记：项目编号是项目的身份，文件夹是「项目存储位置/账号编号/项目名」，所以同一账号下项目名不能重复。
   // nameKey 是比较名称用的键（不分大小写），同一账号下唯一。
   // deletedAt 不为 0 表示项目在回收站里：成员看不到也打不开，文件原位保留（名称仍占着），管理员可以恢复或彻底删除。
@@ -122,6 +143,79 @@ const schema: ModuleSchema = {
           .$call(engine(dialect)).execute();
       },
     },
+    "0008ProjectImages": {
+      async up(db) {
+        const type = columnTypes(dialect);
+        await db.schema.createTable("multiTenantProjectImage").ifNotExists()
+          .addColumn("projectId", type.varchar(36), c => c.notNull())
+          .addColumn("versionId", type.varchar(36), c => c.notNull())
+          .addColumn("assetId", type.varchar(36), c => c.notNull())
+          .addColumn("version", "integer", c => c.notNull())
+          .addColumn("sourceProjectId", type.varchar(36), c => c.notNull())
+          .addColumn("sourceName", type.name(200), c => c.notNull())
+          .addColumn("userId", type.varchar(36), c => c.notNull())
+          .addColumn("name", type.name(80), c => c.notNull())
+          .addColumn("category", type.name(16), c => c.notNull())
+          .addColumn("tags", type.name(200), c => c.notNull())
+          .addColumn("digest", type.varchar(64), c => c.notNull())
+          .addColumn("mimeType", type.varchar(32), c => c.notNull())
+          .addColumn("bytes", "bigint", c => c.notNull())
+          .addColumn("state", type.varchar(16), c => c.notNull())
+          .addColumn("createdAt", "bigint", c => c.notNull())
+          .addPrimaryKeyConstraint("multiTenantProjectImageKey", ["projectId", "versionId"])
+          .addUniqueConstraint("multiTenantProjectImageVersion", ["projectId", "sourceProjectId", "assetId", "version"])
+          .$call(engine(dialect)).execute();
+      },
+    },
+    "0009TeamImages": {
+      async up(db) {
+        const type = columnTypes(dialect);
+        const image = (await db.introspection.getTables()).find(t => t.name.toLowerCase() === "multitenantprojectimage");
+        if (!image?.columns.some(column => column.name.toLowerCase() === "publicationid")) {
+          await db.schema.alterTable("multiTenantProjectImage").addColumn("publicationId", type.varchar(36)).execute();
+        }
+        await db.schema.createTable("multiTenantImagePublication").ifNotExists()
+          .addColumn("id", type.varchar(36), c => c.primaryKey())
+          .addColumn("teamId", type.varchar(36), c => c.notNull())
+          .addColumn("sharingId", type.varchar(36), c => c.notNull())
+          .addColumn("ownerId", type.varchar(36), c => c.notNull())
+          .addColumn("projectId", type.varchar(36), c => c.notNull())
+          .addColumn("versionId", type.varchar(36), c => c.notNull())
+          .addColumn("publishedAt", "bigint", c => c.notNull())
+          .addColumn("withdrawnAt", "bigint", c => c.notNull())
+          .$call(engine(dialect)).execute();
+        await createIndex(db, "multiTenantPublishedTeam", "multiTenantImagePublication", ["sharingId", "withdrawnAt"]);
+        await db.schema.createTable("multiTenantImageUse").ifNotExists()
+          .addColumn("id", type.varchar(36), c => c.primaryKey())
+          .addColumn("publicationId", type.varchar(36), c => c.notNull())
+          .addColumn("userId", type.varchar(36), c => c.notNull())
+          .addColumn("targetId", type.varchar(36), c => c.notNull())
+          .addColumn("usedAt", "bigint", c => c.notNull())
+          .$call(engine(dialect)).execute();
+      },
+    },
+    "0010Reviews": {
+      async up(db) {
+        const type = columnTypes(dialect);
+        await db.schema.createTable("multiTenantReview").ifNotExists()
+          .addColumn("id", type.varchar(36), c => c.primaryKey())
+          .addColumn("projectId", type.varchar(36), c => c.notNull())
+          .addColumn("version", "integer", c => c.notNull())
+          .addColumn("title", type.name(100), c => c.notNull())
+          .addColumn("digest", type.varchar(64), c => c.notNull())
+          .addColumn("bytes", "bigint", c => c.notNull())
+          .addColumn("assets", "text", c => c.notNull())
+          .addColumn("submittedBy", type.varchar(36), c => c.notNull())
+          .addColumn("submittedAt", "bigint", c => c.notNull())
+          .addColumn("status", type.varchar(16), c => c.notNull())
+          .addColumn("decidedBy", type.varchar(36))
+          .addColumn("decidedAt", "bigint", c => c.notNull())
+          .addColumn("note", type.name(1000), c => c.notNull())
+          .addColumn("timeMs", "integer", c => c.notNull())
+          .addUniqueConstraint("multiTenantReviewVersion", ["projectId", "version"])
+          .$call(engine(dialect)).execute();
+      },
+    },
   }),
 };
 
@@ -133,6 +227,113 @@ export async function openProjectStore(dataDirectory: string) {
   const active = (id: string, owner: string) => db.updateTable("multiTenantProject")
     .where(namedProject).where("id", "=", id).where("ownerUserId", "=", owner).where("deletedAt", "=", 0);
   return {
+    transaction: <T>(change: (transaction: unknown) => Promise<T>) => db.transaction().execute(change),
+    async reviewImages(projectId: string) {
+      return db.selectFrom("multiTenantProjectImage").select(["name", "versionId", "version", "mimeType"])
+        .where("projectId", "=", projectId).where("state", "=", "ready").orderBy("createdAt", "desc").execute();
+    },
+    async reviews(projectId: string) {
+      return db.selectFrom("multiTenantReview").selectAll().where("projectId", "=", projectId).orderBy("version", "desc").execute();
+    },
+    async latestReview(projectId: string, transaction?: unknown) {
+      const trx = transaction as Kysely<Tables> | undefined;
+      const query = (trx ?? db).selectFrom("multiTenantReview").selectAll().where("projectId", "=", projectId).orderBy("version", "desc").limit(1);
+      return (trx ? locked(query) : query).executeTakeFirst();
+    },
+    async submitReview(row: Review, transaction: unknown) {
+      await (transaction as Kysely<Tables>).insertInto("multiTenantReview").values(row).execute();
+    },
+    async decideReview(id: string, change: Pick<Review, "status" | "note" | "timeMs" | "decidedBy" | "decidedAt">, transaction: unknown) {
+      const result = await (transaction as Kysely<Tables>).updateTable("multiTenantReview").set(change)
+        .where("id", "=", id).where("status", "=", "pending").executeTakeFirst();
+      if (!changed(result)) conflict();
+    },
+    async publications(sharingId: string, ownerId: string) {
+      return db.selectFrom("multiTenantImagePublication as p")
+        .innerJoin("multiTenantProjectImage as i", join => join.onRef("i.projectId", "=", "p.projectId").onRef("i.versionId", "=", "p.versionId"))
+        .select(["p.id", "p.publishedAt", "p.projectId", "p.versionId", "i.name", "i.category", "i.tags", "i.version"])
+        .where("p.sharingId", "=", sharingId).where("p.ownerId", "=", ownerId).where("p.withdrawnAt", "=", 0)
+        .where("i.state", "=", "ready").where("i.userId", "=", ownerId)
+        .where("p.projectId", "in", projects.select("id").where("ownerUserId", "=", ownerId)
+          .where("deletedAt", "=", 0).where("transferUntil", "<=", Date.now()))
+        .orderBy("p.publishedAt", "desc").execute();
+    },
+    async publication(id: string, transaction?: unknown) {
+      const trx = transaction as Kysely<Tables> | undefined;
+      const query = (trx ?? db).selectFrom("multiTenantImagePublication").selectAll().where("id", "=", id).where("withdrawnAt", "=", 0);
+      return (trx ? locked(query) : query).executeTakeFirst();
+    },
+    async publish(publication: Publication, transaction: unknown) {
+      const trx = transaction as Kysely<Tables>;
+      const current = await locked(trx.selectFrom("multiTenantImagePublication").select("id")
+        .where("sharingId", "=", publication.sharingId).where("projectId", "=", publication.projectId)
+        .where("versionId", "=", publication.versionId).where("withdrawnAt", "=", 0)).executeTakeFirst();
+      if (current) return current.id;
+      await trx.insertInto("multiTenantImagePublication").values(publication).execute();
+      return publication.id;
+    },
+    async withdraw(id: string, ownerId: string, sharingId: string, transaction: unknown) {
+      const result = await (transaction as Kysely<Tables>).updateTable("multiTenantImagePublication")
+        .set({ withdrawnAt: Date.now() }).where("id", "=", id).where("sharingId", "=", sharingId)
+        .where("ownerId", "=", ownerId).where("withdrawnAt", "=", 0).executeTakeFirst();
+      if (!changed(result)) conflict();
+    },
+    async recordUse(publicationId: string, userId: string, targetId: string, transaction: unknown) {
+      await (transaction as Kysely<Tables>).insertInto("multiTenantImageUse")
+        .values({ id: randomUUID(), publicationId, userId, targetId, usedAt: Date.now() }).execute();
+    },
+    async images(userId: string) {
+      const own = projects.select("id").where("ownerUserId", "=", userId).where("deletedAt", "=", 0).where("transferUntil", "<=", Date.now());
+      return db.selectFrom("multiTenantProjectImage").selectAll().where("userId", "=", userId)
+        .where("projectId", "in", own).orderBy("createdAt", "desc").orderBy("version", "desc").execute();
+    },
+    async image(projectId: string, versionId: string) {
+      return db.selectFrom("multiTenantProjectImage").selectAll().where("projectId", "=", projectId)
+        .where("versionId", "=", versionId).executeTakeFirst();
+    },
+    async planImage(row: ProjectImage, sourceVersionId?: string) {
+      return db.transaction().execute(async trx => {
+        // 先锁目标登记，串行分配同一素材的版本号。复制沿用来源版本号。
+        const project = await locked(trx.selectFrom("multiTenantProject").select("id").where(namedProject)
+          .where("id", "=", row.projectId).where("ownerUserId", "=", row.userId)
+          .where("deletedAt", "=", 0).where("transferUntil", "<=", Date.now())).executeTakeFirst();
+        if (!project) conflict();
+        const images = trx.selectFrom("multiTenantProjectImage").selectAll().where("projectId", "=", row.projectId);
+        // 同一源版本可能经本人复制、团队发布或重新发布进入项目。发布编号只决定授权，不能重复计入空间。
+        if (sourceVersionId && row.sourceProjectId !== row.projectId) {
+          const releases = trx.selectFrom("multiTenantImagePublication").select("id")
+            .where("projectId", "=", row.sourceProjectId).where("versionId", "=", sourceVersionId);
+          const copy = await images.where("sourceProjectId", "=", row.sourceProjectId).where("userId", "=", row.userId)
+            .where("digest", "=", row.digest).where("state", "=", "ready")
+            .where(eb => eb.or([eb("versionId", "=", sourceVersionId), eb("publicationId", "in", releases)]))
+            .orderBy("createdAt").executeTakeFirst();
+          if (copy) return copy;
+        }
+        const existing = await images.where("versionId", "=", row.versionId).executeTakeFirst();
+        if (existing) {
+          if (existing.publicationId !== row.publicationId || existing.userId !== row.userId || existing.sourceProjectId !== row.sourceProjectId ||
+            existing.digest !== row.digest || existing.assetId !== row.assetId || existing.name !== row.name ||
+            existing.category !== row.category || existing.tags !== row.tags) conflict();
+          return existing;
+        }
+        if (row.sourceProjectId === row.projectId && row.assetId !== row.versionId) {
+          const versions = images.where("sourceProjectId", "=", row.projectId).where("userId", "=", row.userId)
+            .where("assetId", "=", row.assetId);
+          const latest = await versions.orderBy("version", "desc").executeTakeFirst();
+          if (!latest) conflict();
+          const same = await versions.where("digest", "=", row.digest).executeTakeFirst();
+          if (same) return same;
+          row.version = latest.version + 1;
+        }
+        await trx.insertInto("multiTenantProjectImage").values(row).execute();
+        return row;
+      });
+    },
+    async imageState(row: ProjectImage, state: "ready" | "failed", transaction?: unknown) {
+      await ((transaction as Kysely<Tables> | undefined) ?? db).updateTable("multiTenantProjectImage").set({ state })
+        .where("projectId", "=", row.projectId).where("versionId", "=", row.versionId)
+        .where("userId", "=", row.userId).where("state", "!=", "ready").execute();
+    },
     // 两个模块各自加载，SQLite 也通过同一行协调建目录与改名。文件操作不占用数据库事务。
     async withFolderLease<T>(ownerUserId: string, change: (verify: () => Promise<void>) => Promise<T>, { moving, signal }: FolderLeaseOptions = {}) {
       const token = randomUUID();

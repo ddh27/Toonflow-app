@@ -3,13 +3,13 @@
     <div class="pageActions inlineActions">
       <el-button size="small" text :icon="IconRefresh" :disabled="busy" :loading="loading" @click="reload">{{ translate("重新加载") }}</el-button>
     </div>
-    <p class="pageDescription">{{ translate("选择成员首页“探索”里的作品来源。") }}</p>
+    <p class="pageDescription">{{ enterpriseEdition ? translate("企业版社区来源已固定为本站") : translate("选择成员首页“探索”里的作品来源。") }}</p>
     <el-alert v-if="requestError" :title="requestError" type="error" :closable="false" showIcon />
     <el-skeleton v-if="loading && !mappings" :rows="4" animated aria-busy="true" />
     <el-form v-if="mappings" class="mappingForm" :disabled="busy" @submit.prevent="save">
       <div class="settingCard">
         <label v-for="item in choices" :key="item.value" class="sourceChoice">
-          <input v-model="mappings.community" type="radio" name="communitySource" :value="item.value" :disabled="busy" />
+          <input v-model="mappings.community" type="radio" name="communitySource" :value="item.value" :disabled="enterpriseEdition || busy" />
           <span class="settingInfo">
             <span class="rowTitle">{{ item.label }}</span>
             <span class="description">{{ item.description }}</span>
@@ -27,7 +27,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref } from "vue";
+import { enterpriseEditionKey } from "@toonflow/multi-tenant-scaffold/admin/types";
 import { translate } from "@toonflow/i18n/vue";
 import { IconRefresh } from "@tabler/icons-vue";
 import type { SourceMapping, SourceMappingSnapshot } from "../config";
@@ -45,8 +46,9 @@ import "element-plus/es/components/skeleton/style/css";
 const props = defineProps<{ request: AdminRequest; enabled: boolean; saving: boolean; creationUrl: string }>();
 const emit = defineEmits<{ sessionExpired: [] }>();
 // 多租户不提供插件市场（成员看不到，插件由管理员在插件管理里安装），这里只有社区内容一项。
+const enterpriseEdition = inject(enterpriseEditionKey, false);
 const choices = computed(() => [
-  { value: "toonflowCloud", label: translate("Toonflow 云端"), description: translate("展示云端作品，关闭本站投稿和作品审核入口。") },
+  ...enterpriseEdition ? [] : [{ value: "toonflowCloud" as const, label: translate("Toonflow 云端"), description: translate("展示云端作品，关闭本站投稿和作品审核入口。") }],
   { value: "backend", label: translate("本站处理"), description: translate("成员在本站投稿，管理员审核通过后展示。首页不显示云端广告与赞助。") },
 ] satisfies { value: SourceMapping["community"]; label: string; description: string }[]);
 const mappings = ref<SourceMapping | null>(null);

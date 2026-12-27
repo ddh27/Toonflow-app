@@ -4,6 +4,8 @@
 
 本文收录插件开发、源码运行、桌面打包和更新发布的详细说明。首次参与开发，可先阅读贡献指南。
 
+企业版迭代顺序与验收范围见[二次开发路线图](./enterpriseRoadmap.md)。内网交付请参阅[企业私有化版本二次开发设计与实施手册](./enterpriseDeployment.md)。
+
 ## 🧩 插件与模型扩展
 
 通过“设置 → 插件市场”发现和管理节点、工具与技能；市场顶部可以直接打开 [网页版市场](https://api.toonflow.net/console/plugIn) 和 [开发者文档](https://qcn7xdsqgc4z.feishu.cn/docx/KNBNd9naqolsy6xjAOCcEAkqnRd)。市场使用“账号与余额”中登录的 Toonflow 账号。

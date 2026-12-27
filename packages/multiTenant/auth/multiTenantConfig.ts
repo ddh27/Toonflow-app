@@ -2,6 +2,7 @@ import { createMultiTenantConfig } from "@toonflow/multi-tenant-scaffold/build";
 
 export default createMultiTenantConfig({
   name: "auth",
+  version: "1.1.1",
   displayName: "账号管理",
   description: "管理成员账号、登录权限和注册开关。",
   packageId: "toonflow.auth",

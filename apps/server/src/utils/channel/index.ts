@@ -1,10 +1,12 @@
 import type { Request } from "express";
+import { enterpriseEdition } from "@toonflow/multi-tenant-scaffold";
 import { Toonflow } from "./toonflow";
 import type { Channel } from "./types";
 
 const channels = new Map<string, Channel>([["toonflow", new Toonflow()]]);
 
 export function getChannel(): Channel {
+  if (enterpriseEdition) throw Object.assign(new Error("企业版已关闭官方云渠道，请使用本站服务"), { status: 403 });
   const source = channels.get(process.env.TOONFLOW_CHANNEL?.trim() || "toonflow");
   if (!source) throw Object.assign(new Error("渠道未配置，请检查 TOONFLOW_CHANNEL"), { status: 503 });
   return source;

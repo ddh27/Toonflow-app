@@ -23,15 +23,15 @@
     </div>
     <div v-else class="emptyProjects">
       <icon-folder-share :size="34" stroke="1.5" aria-hidden="true" />
-      <p v-if="!owner">{{ translate("队长还没有共享项目") }}</p>
-      <p v-else-if="available.length">{{ translate("选择自己的项目，团队成员就能一起创作。") }}</p>
+      <p v-if="!owner">{{ translate("暂无可访问的共享项目") }}</p>
+      <p v-else-if="available.length">{{ translate("选择自己的项目，获授权的团队成员就能一起创作。") }}</p>
       <p v-else>{{ translate("先在“项目”中新建项目，再回来共享。") }}</p>
     </div>
     <el-dialog v-if="owner" v-model="selecting" :title="translate('共享项目')" width="min(440px, calc(100vw - 32px))" appendToBody destroyOnClose @closed="selected = ''">
       <el-select v-model="selected" :aria-label="translate('选择项目')" :placeholder="translate('选择要共享的项目')" filterable>
         <el-option v-for="item in available" :key="item.id" :label="item.name" :value="item.id" />
       </el-select>
-      <p class="shareNotice">{{ translate("所有团队成员都能查看、编辑和生成内容，修改会直接保存到你的原项目。你可以随时撤销共享。") }}</p>
+      <p class="shareNotice">{{ translate("获授权的团队成员能查看、编辑和生成内容，修改会直接保存到你的原项目。你可以随时撤销共享。") }}</p>
       <template #footer>
         <el-button @click="selecting = false">{{ translate("取消") }}</el-button>
         <el-button type="primary" :disabled="disabled || !available.some(item => item.id === selected)" @click="share">{{ translate("确认共享") }}</el-button>

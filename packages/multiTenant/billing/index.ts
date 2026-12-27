@@ -1,11 +1,12 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { createSecret, useAccounts } from "@toonflow/multi-tenant-scaffold";
+import type { ChargeReport, ProjectCost } from "./config";
+import { createSecret, enterpriseEdition, useAccounts } from "@toonflow/multi-tenant-scaffold";
 import { t, translateMessage } from "@toonflow/multi-tenant-scaffold/host/lib/i18n";
 import { openBillingStore, paymentScope } from "./tables";
 import type { BillingRecord, BillingStore, PaymentRecord, RechargeOrderRecord, RedeemCodeRecord, Sponsor, WalletRecord } from "./tables";
 import { balanceListSchema, billingChargeListSchema, billingCreditSchema, billingUnit, chargeReserveSchema, chargeSettleSchema, overviewSchema, paymentSaveSchema, paymentTestSchema, rechargeOrderCreateSchema, rechargeOrderListSchema, rechargeSettingsSchema, redeemCodeCreateSchema, redeemCodeDisableSchema, redeemCodeListSchema, redeemSchema } from "./config";
-import type { BillingTransaction, BillingCharge, BillingChargeList, BillingChargeReceipt, BillingCredit, BillingOverview, BillingPage, BillingReleaseMetadata, BillingSettlement, BillingSnapshot, BillingWallet, ChargeReserve, ChargeSettle, PaymentMethod, PaymentSave, PaymentTest, RechargeOffer, RechargeOrder, RechargeOrderCreate, RechargeOrderList, RechargeSettings, RechargeSnapshot, RechargeStart, RedeemCode, RedeemCodeBatch, RedeemCodeCreate, RedeemCodeList, RedeemReceipt } from "./config";
+import type { BillingTransaction, BillingChargeList, BillingChargeReceipt, BillingCredit, BillingOverview, BillingPage, BillingReleaseMetadata, BillingSettlement, BillingSnapshot, BillingWallet, ChargeReserve, ChargeSettle, PaymentMethod, PaymentSave, PaymentTest, RechargeOffer, RechargeOrder, RechargeOrderCreate, RechargeOrderList, RechargeSettings, RechargeSnapshot, RechargeStart, RedeemCode, RedeemCodeBatch, RedeemCodeCreate, RedeemCodeList, RedeemReceipt } from "./config";
 import { paymentChannelsSchema, paymentCreatedSchema, paymentPaidSchema, paymentReplySchema, paymentSecretFields, paymentStateSchema } from "./payment";
 import type { PaymentChannel, PaymentDriver, PaymentLookup, PaymentNotice, PaymentPaid, PaymentReply } from "./payment";
 
@@ -38,6 +39,7 @@ const walletSchema = z.object({
 }).refine(wallet => wallet.reservedMicros <= wallet.balanceMicros);
 const sponsorSchema = z.object({ teamId: z.uuid(), payerUserId: z.uuid(), limitMicros: safeMicrosSchema.nullable() });
 const recordSchema = z.object({
+  projectId: z.uuid().nullable(), projectName: z.string().max(200).nullable(),
   submissionId: z.uuid().nullable(),
   requestId: z.uuid(), userId: z.uuid(), teamId: z.uuid().nullable(), payerUserId: z.uuid().nullable(),
   kind: z.enum(["credit", "model"]), status: z.enum(["reserved", "settled", "released"]),
@@ -225,7 +227,7 @@ function sameContent(left: unknown, right: unknown) {
 }
 
 /** paymentDrivers：当前安装的支付驱动，宿主每次按需给出（安装、卸载、别的实例同步过来的都能马上用上）。 */
-export type PayerProof = { userId: string; projectId: string };
+export type PayerProof = { userId: string; projectId: string; projectName?: string };
 export function createBilling(dataDirectory: string, options: {
   paymentDrivers(): Promise<PaymentDriver[]>;
   notifyEvent?(name: string, data: Readonly<Record<string, unknown>>): Promise<void>;
@@ -473,15 +475,34 @@ export function createBilling(dataDirectory: string, options: {
     },
     read,
     // 后台任务记录：全部账号的按量计费请求，按时间倒序分页；搜索框填的是账号名，先向账号模块查出账号编号。
-    async listCharges(input: BillingChargeList): Promise<BillingPage<BillingCharge>> {
+    async listCharges(input: BillingChargeList): Promise<ChargeReport> {
       const value = billingChargeListSchema.parse(input);
       const db = await getDatabase();
-      const result = db ? await db.listCharges({ ...value, ...value.search ? { userIds: await accounts.search(value.search) } : {} }) : { items: [], total: 0 };
+      const result = db ? await db.listCharges({ ...value, ...value.search ? { userIds: await accounts.search(value.search) } : {} }) : { items: [], total: 0, projects: [] };
+      const projects = new Map<string | null, ProjectCost>();
+      for (const row of result.projects) {
+        const item = projects.get(row.projectId) ?? { projectId: row.projectId, projectName: row.projectName,
+          count: 0, settled: "0", reserved: "0", released: "0" };
+        item.count += Number(row.count);
+        item[row.status] = amount(BigInt(row.whole) * 1000000n + BigInt(row.fraction));
+        projects.set(row.projectId, item);
+      }
       const names = await accounts.names(result.items.flatMap(item => item.payerUserId ? [item.userId, item.payerUserId] : [item.userId]));
       return {
+        projects: [...projects.values()],
         items: result.items.map(raw => {
           const record = storedRecord(raw);
+          const usage: Record<string, number> = {};
+          for (const key of ["input", "output", "cacheRead", "cacheWrite", "requests", "seconds"]) {
+            const count = record.usage?.[key];
+            if (typeof count === "number" && Number.isFinite(count)) usage[key] = count;
+          }
           return {
+            usage, capped: record.usage?.capped === true,
+            projectId: record.projectId, projectName: record.projectName, submissionId: record.submissionId,
+            routeId: String(record.details.routeId ?? ""), teamId: record.teamId, updatedAt: record.updatedAt,
+            settled: amount(record.amountMicros), reserved: amount(record.reservedMicros),
+            released: amount(record.status === "released" ? record.reservedMicros : 0),
             ...(record.payerUserId ? { payerUserId: record.payerUserId, payerName: names.get(record.payerUserId) } : {}),
             id: record.requestId, userId: record.userId, userName: names.get(record.userId) ?? "",
             label: typeof record.details.label === "string" ? record.details.label.slice(0, 128) : "",
@@ -823,13 +844,14 @@ export function createBilling(dataDirectory: string, options: {
       }, async transaction => {
         const proof = await verifyPayer?.(transaction);
         if (proof && proof.userId !== value.userId) fail("项目归属已变化", 409);
+        const attribution = enterpriseEdition && proof ? { projectId: z.uuid().parse(proof.projectId), projectName: proof.projectName } : {};
         const resolved = await options.resolveSponsor?.(value.userId, transaction);
-        if (resolved === undefined) return;
+        if (resolved === undefined) return attribution;
         const sponsor = sponsorSchema.parse(resolved);
-        if (sponsor.payerUserId === value.userId) return;
+        if (sponsor.payerUserId === value.userId) return attribution;
         const captain = await accounts.find(sponsor.payerUserId, transaction);
         if (!captain || captain.role !== "user" || captain.disabled) fail("队长账号不可用，请联系队长", 403);
-        return sponsor;
+        return { ...attribution, sponsor };
       }));
       if (result === "limitExceeded") fail("本次预占将超过你的团队累计限额，请联系队长调整额度", 402, "BILLING_INSUFFICIENT_BALANCE");
       if (result === "insufficientSponsor") fail("队长可用余额不足，请联系队长充值", 402, "BILLING_INSUFFICIENT_BALANCE");

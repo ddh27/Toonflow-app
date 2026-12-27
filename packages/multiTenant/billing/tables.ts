@@ -14,6 +14,7 @@ type Tables = {
   multiTenantTeamUsage: { teamId: string; userId: string; spentMicros: number; reservedMicros: number };
   // 流水：credit 是余额增加（管理员手动增加、充值到账、兑换码），model 是一次按量计费的请求（预占、结算或释放）。
   multiTenantBillingLedger: {
+    projectId: string | null; projectName: string | null;
     submissionId: string | null;
     // userId 是发起人。本人付费时下面两项均为空，队长代付时同时登记团队与付款人。
     teamId: string | null; payerUserId: string | null;
@@ -39,7 +40,7 @@ type Tables = {
 export type WalletRecord = Tables["multiTenantWallet"];
 export type BillingRecord = Omit<Selectable<Tables["multiTenantBillingLedger"]>, "details" | "usage"> & { details: Record<string, unknown>; usage: Record<string, unknown> | null };
 // userIds 有值时只列这些账号的记录（调用方按账号名查出的账号编号；空数组表示没有匹配的账号）。
-export type ListChargeOptions = { userIds?: string[]; status: "all" | BillingRecord["status"]; page: number; pageSize: number };
+export type ListChargeOptions = { projectId?: string; report?: string; userIds?: string[]; status: "all" | BillingRecord["status"]; page: number; pageSize: number };
 export type RechargeOrderRecord = Omit<Selectable<Tables["multiTenantRechargeOrder"]>, "details"> & { details: Record<string, unknown> };
 export type ListRechargeOrderOptions = { userIds?: string[]; status: "all" | RechargeOrderRecord["status"]; page: number; pageSize: number };
 // 待支付订单的计数条件：某个账号、某个支付驱动、某个时间之后下的单，不给的条件不限。
@@ -288,6 +289,17 @@ const schema: ModuleSchema = {
           .$call(engine(dialect)).execute();
       },
     },
+    "0009ProjectAttribution": {
+      async up(db) {
+        const ledger = (await db.introspection.getTables()).find(table => table.name.toLowerCase() === "multitenantbillingledger");
+        const type = columnTypes(dialect);
+        for (const key of ["projectId", "projectName"] as const) {
+          if (!ledger?.columns.some(column => column.name.toLowerCase() === key.toLowerCase())) {
+            await db.schema.alterTable("multiTenantBillingLedger").addColumn(key, key === "projectId" ? type.varchar(36) : type.name(200)).execute();
+          }
+        }
+      },
+    },
   }),
 };
 
@@ -411,14 +423,15 @@ export async function openBillingStore(dataDirectory: string) {
       validateWalletAmount(record.amountMicros);
       return db.transaction().execute(trx => applyCredit(trx, record));
     },
-    async reserveWallet(record: ReserveRecord, verify: (transaction: unknown) => Promise<Sponsor | undefined>):
+    async reserveWallet(record: ReserveRecord, verify: (transaction: unknown) => Promise<{ sponsor?: Sponsor; projectId?: string; projectName?: string }>):
       Promise<"created" | "duplicate" | "insufficient" | "insufficientSponsor" | "limitExceeded"> {
       validateWalletAmount(record.reservedMicros);
       try {
         return await db.transaction().execute(async trx => {
-          const sponsor = await verify(trx);
+          const { sponsor, projectId, projectName } = await verify(trx);
           try {
-            await trx.insertInto("multiTenantBillingLedger").values({ ...record, teamId: sponsor?.teamId ?? null, payerUserId: sponsor?.payerUserId ?? null,
+            await trx.insertInto("multiTenantBillingLedger").values({ ...record, projectId: projectId ?? null, projectName: projectName ?? null,
+              teamId: sponsor?.teamId ?? null, payerUserId: sponsor?.payerUserId ?? null,
               details: toJson(record.details), kind: "model", status: "reserved",
               amountMicros: 0, usage: null, updatedAt: record.createdAt }).execute();
           } catch (error) {
@@ -477,16 +490,26 @@ export async function openBillingStore(dataDirectory: string) {
     },
     // 后台可按发起人或代付队长搜索模型计费请求。
     async listCharges(options: ListChargeOptions) {
-      if (options.userIds && !options.userIds.length) return { items: [], total: 0 };
+      if (options.userIds && !options.userIds.length) return { items: [], total: 0, projects: [] };
       const filtered = modelCharges.where(eb => eb.and([
+        ...options.projectId === "unassigned" ? [eb("projectId", "is", null)] : options.projectId ? [eb("projectId", "=", options.projectId)] : [],
         ...options.status === "all" ? [] : [eb("status", "=", options.status)],
         ...options.userIds ? [eb.or([eb("userId", "in", options.userIds), eb("payerUserId", "in", options.userIds)])] : [],
       ]));
       const total = await count(filtered.select(eb => eb.fn.countAll().as("value")));
-      // ACT: 流水量很大后再补 (kind, createdAt) 索引。
+      const exporting = options.report === "export";
       const rows = await filtered.selectAll().orderBy("createdAt", "desc").orderBy("requestId", "desc")
-        .limit(options.pageSize).offset((options.page - 1) * options.pageSize).execute();
-      return { items: rows.map(billingOf), total };
+        .limit(exporting ? 5001 : options.pageSize).offset(exporting ? 0 : (options.page - 1) * options.pageSize).execute();
+      if (exporting && rows.length > 5000) throw Object.assign(new Error("单次最多导出 5000 条，请缩小筛选范围"), { status: 400 });
+      // 整数和微单位余数分开累计，避免驱动把大额合计转成浮点数。
+      const micros = sql`case when status = 'settled' then amountMicros else reservedMicros end`;
+      const whole = mysql ? sql`${micros} div 1000000` : sql`${micros} / 1000000`;
+      const projects = options.report === "summary" ? await filtered.select(["projectId", "status",
+        sql<string | null>`max(projectName)`.as("projectName"), sql<number>`count(*)`.as("count"),
+        sql<string>`cast(sum(${whole}) as char)`.as("whole"),
+        sql<string>`cast(sum(${micros} % 1000000) as char)`.as("fraction"),
+      ]).groupBy(["projectId", "status"]).orderBy("projectId").execute() : [];
+      return { items: rows.map(billingOf), total, projects };
     },
     /** since 之后的任务数与已结算的消耗。 */
     async countCharges(since: number) {

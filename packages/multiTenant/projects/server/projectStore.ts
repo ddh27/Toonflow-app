@@ -16,9 +16,9 @@ const busyMessages = {
 };
 export const projects = createProjects(dataDirectory, {
   root: projectsRoot,
-  async canUseSharedProject(userId, ownerUserId, sharingId, transaction) {
-    const team = getCapability<Pick<ReturnType<typeof createGroups>, "canUseSharedProject">>("team.access");
-    return team?.canUseSharedProject?.(userId, ownerUserId, sharingId, transaction) ?? false;
+  async canAccessProject(userId, ownerUserId, sharingId, projectId, transaction) {
+    const team = getCapability<Pick<ReturnType<typeof createGroups>, "canAccessProject">>("team.access");
+    return team?.canAccessProject?.(userId, ownerUserId, sharingId, projectId, transaction) ?? false;
   },
   purgeData: id => removeProjectTasks(id),
   async assertIdle({ id, directory }, action) {

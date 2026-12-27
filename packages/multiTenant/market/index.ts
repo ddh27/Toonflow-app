@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { lstat, mkdir, readdir, readFile, writeFile } from "@toonflow/file";
-import { createSecret, useAccounts } from "@toonflow/multi-tenant-scaffold";
+import { createSecret, enterpriseEdition, useAccounts } from "@toonflow/multi-tenant-scaffold";
 import { t, translateMessage } from "@toonflow/multi-tenant-scaffold/host/lib/i18n";
 import { openMarketStore } from "./tables";
 import type { ListMarketItemOptions, MarketItemChange, MarketItemRecord } from "./tables";
@@ -208,6 +208,7 @@ export function createMarket(dataDirectory: string, options: MarketOptions) {
     /** 数据来源：社区内容走云端还是本站。 */
     sources: {
       async read(): Promise<SourceMappingSnapshot> {
+        if (enterpriseEdition) return { mappings: { community: "backend" }, revision: 0 };
         const record = await (await database())?.getSourceMapping();
         if (!record) return { mappings: getDefaultSourceMapping(), revision: 0 };
         const parsed = storedSourceMappingSchema.safeParse(record);
@@ -215,6 +216,7 @@ export function createMarket(dataDirectory: string, options: MarketOptions) {
         return parsed.data;
       },
       async save(mappings: SourceMapping, expectedRevision: number): Promise<SourceMappingSnapshot> {
+        if (enterpriseEdition) fail("企业版社区来源已固定为本站", 403);
         const values = sourceMappingSchema.parse(mappings);
         const revision = sourceMappingRevisionSchema.parse(expectedRevision);
         const db = await requireDatabase();

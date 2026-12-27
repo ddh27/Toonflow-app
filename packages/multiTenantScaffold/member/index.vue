@@ -30,6 +30,7 @@
         <el-alert v-if="requestError" class="requestError" :title="requestError" type="error" :closable="false" showIcon />
         <el-button class="submitButton" type="primary" nativeType="submit" :loading="busy" :disabled="busy || !captchaInput?.ready">{{ admin ? translate("登录管理后台") : mode === "login" ? translate("登录") : translate("注册") }}</el-button>
       </el-form>
+      <footer v-if="$slots.legal" class="legal"><slot name="legal" /></footer>
     </section>
     <aside v-if="wideScreen && $slots.art" class="artPanel" aria-hidden="true">
       <slot name="art" />
@@ -168,6 +169,13 @@ onBeforeUnmount(() => {
 
     @media (min-height: 560px) {
       &:has(.authTabs) { padding-block-start: 64px; }
+    }
+
+    .legal {
+      margin-top: 16px;
+      text-align: center;
+      font-size: 13px;
+      :deep(a) { color: var(--el-text-color-regular); }
     }
 
     .authHeader {

@@ -1,0 +1,49 @@
+services:
+  studio:
+    networks: [default, backend]
+    depends_on:
+      mysql:
+        condition: service_healthy
+      garage:
+        condition: service_started
+  mysql:
+    image: mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+    entrypoint: ["mysqld", "--no-defaults", "--datadir=/var/lib/mysql/data", "--socket=/tmp/mysql.sock", "--pid-file=/tmp/mysql.pid", "--mysqlx=OFF", "--skip-name-resolve", "--secure-file-priv=NULL"]
+    user: mysql
+    restart: unless-stopped
+    stop_grace_period: 120s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:rw,nosuid,nodev,mode=1777"]
+    networks: [backend]
+    volumes:
+      - mysqlData:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "--socket=/tmp/mysql.sock", "ping", "--silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+  garage:
+    image: dxflrs/garage:v2.1.0@sha256:4c9b34c113e61358466e83fd6e7d66e6d18657ede14b776eb78a93ee8da7cf6a
+    user: "1000:1000"
+    restart: unless-stopped
+    stop_grace_period: 90s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [backend]
+    volumes:
+      - garageData:/var/lib/garage
+      - ./garage.toml:/etc/garage.toml:ro
+    secrets: [garageRpc]
+networks:
+  backend:
+    internal: true
+secrets:
+  garageRpc:
+    file: ${STUDIO_SECRETS:?请指定站点密钥目录}/garageRpc
+volumes:
+  mysqlData:
+  garageData:

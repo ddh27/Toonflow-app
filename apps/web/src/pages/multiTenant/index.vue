@@ -1,10 +1,10 @@
 <template>
   <div class="multiTenantPage">
-    <component :is="adminShell" v-if="adminShell" :modules="installedAdminModules" :request="http" :logoUrl="brandLogo" :siteName="site.name" :customLogo="customLogo" :creationUrl="creationUrl" :accountName="currentUser?.userName" :loggedOutSinceLoad="loggedOutSinceLoad" @authenticated="reload" @loggedOut="reload" @changePassword="passwordVisible = true" @siteChanged="applySite">
-      <template #sidebarSupport="{ compact }">
+    <component :is="adminShell" v-if="adminShell" :modules="installedAdminModules" :request="http" :logoUrl="brandLogo" :siteName="brandName" :customLogo="customLogo" :creationUrl="creationUrl" :accountName="currentUser?.userName" :loggedOutSinceLoad="loggedOutSinceLoad" @authenticated="reload" @loggedOut="reload" @changePassword="passwordVisible = true" @siteChanged="applySite">
+      <template v-if="!enterpriseEdition" #sidebarSupport="{ compact }">
         <businessContact sidebar :compact="compact" />
       </template>
-      <template #setupSupport>
+      <template v-if="!enterpriseEdition" #setupSupport>
         <businessContact support />
       </template>
     </component>
@@ -15,13 +15,13 @@
 
 <script setup lang="ts">
 import { computed, provide, ref } from "vue";
-import { driverUiKey, readmeRendererKey } from "@toonflow/multi-tenant-scaffold/admin/types";
+import { driverUiKey, enterpriseEditionKey, readmeRendererKey } from "@toonflow/multi-tenant-scaffold/admin/types";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import driverCards from "@/components/drivers/driverCards.vue";
 import installDriverDialog from "@/components/drivers/installDriverDialog.vue";
 import businessContact from "@/components/settings/panels/multiTenant/businessContact.vue";
 import http, { loggedOutSinceLoad } from "@/lib/http";
-import { applySite, brandLogo, currentUser, customLogo, site } from "@/stores/multiTenant";
+import { applySite, brandLogo, brandName, currentUser, customLogo, enterpriseEdition } from "@/stores/multiTenant";
 import { tenantWeb } from "./modules";
 import { installedAdminModules } from "./router";
 import { panelKey } from "@toonflow/multi-tenant-scaffold/admin/sharedPanel";
@@ -36,6 +36,7 @@ const creationUrl = window.location.origin;
 const passwordVisible = ref(false);
 // 页面包需要显示说明文字时，复用宿主渲染器。
 provide(readmeRendererKey, messageMarkdown);
+provide(enterpriseEditionKey, enterpriseEdition.value);
 // 模块页面里的可插拔驱动（例如账务模块的支付驱动）用和文件存储、数据库相同的驱动卡片与安装窗口。
 provide(panelKey, adminPanels);
 provide(driverUiKey, { cards: driverCards, install: installDriverDialog });

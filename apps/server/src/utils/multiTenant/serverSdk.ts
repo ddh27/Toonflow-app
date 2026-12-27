@@ -37,6 +37,9 @@ export const imports = Object.freeze({
 
 // 模块只可通过公开的 SDK 名称取得进程单例。延迟导入避免启动阶段形成循环。
 export async function moduleImports(): Promise<Readonly<Record<string, unknown>>> {
+  const { resolveWorkspacePath, lockWorkspaceFiles } = await import("@/utils/workspace/files");
+  const { resolveWorkspace } = await import("@/utils/workspace");
+  const { commitFile } = await import("@/utils/workspace/writeStore");
   const services = {
     accounts, control, mode, registry,
     "lib/i18n": i18n,
@@ -47,7 +50,7 @@ export async function moduleImports(): Promise<Readonly<Record<string, unknown>>
     "utils/storage": storage,
     "utils/drivers": drivers,
     "utils/mcp/control": { assertAppRequest },
-    "utils/workspace/projects": workspace,
+    "utils/workspace/projects": { ...workspace, resolveWorkspacePath, lockWorkspaceFiles, resolveWorkspace, commitFile },
     "utils/workspace/archive": await import("@/utils/workspace/archive"),
     "utils/fileHttp": await import("@/utils/fileHttp"),
     "utils/channel": await import("@/utils/channel"),

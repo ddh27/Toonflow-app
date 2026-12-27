@@ -1,5 +1,6 @@
 import type { Request } from "express";
 import { dirname } from "node:path";
+import { enterpriseEdition } from "@toonflow/multi-tenant-scaffold";
 import { billingUnit } from "../config";
 import type { Sponsor } from "../tables";
 import type { BillingChargeList, BillingCredit, PaymentSave, PaymentSnapshot, PaymentTest, RechargeOrderCreate, RechargeOrderList, RechargeSettings, RedeemCodeCreate, RedeemCodeList } from "../config";
@@ -73,8 +74,16 @@ export async function releaseUserReservation(req: Request, userId: string, reque
   });
 }
 
+export async function projectUsage(projectId: string) {
+  const report = await billing.listCharges({ projectId, page: 1, pageSize: 1, search: "", status: "all", report: "summary" });
+  const totals = report.projects[0];
+  return { unit: billingUnit, count: totals?.count ?? 0, settled: totals?.settled ?? "0", reserved: totals?.reserved ?? "0",
+    released: totals?.released ?? "0", asOf: Date.now() };
+}
+
 export async function listBillingCharges(req: Request, options: BillingChargeList) {
   requireAdmin(req);
+  if (!enterpriseEdition && (options.report || options.projectId)) throw Object.assign(new Error("当前版本不支持项目成本报表"), { status: 403 });
   return accessControl(() => billing.listCharges(options));
 }
 

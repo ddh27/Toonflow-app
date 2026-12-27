@@ -1,0 +1,23 @@
+services:
+  studio:
+    ports: !reset []
+  gateway:
+    image: nginx:stable-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    depends_on:
+      studio:
+        condition: service_healthy
+    user: "101:101"
+    entrypoint: ["nginx", "-g", "daemon off;"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /var/cache/nginx:rw,nosuid,nodev,uid=101,gid=101
+      - /var/run:rw,nosuid,nodev,uid=101,gid=101
+    ports:
+      - "127.0.0.1:${STUDIO_TLS_PORT:-8443}:8443"
+    volumes:
+      - ${STUDIO_SECRETS:?请指定站点密钥目录}/gateway.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${STUDIO_SECRETS:?请指定站点密钥目录}/studio.crt:/etc/nginx/tls/studio.crt:ro
+      - ${STUDIO_SECRETS:?请指定站点密钥目录}/studio.key:/etc/nginx/tls/studio.key:ro

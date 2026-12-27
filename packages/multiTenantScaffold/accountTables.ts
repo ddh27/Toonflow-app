@@ -8,6 +8,8 @@ import type { ModuleSchema } from "./database";
 import { changed, count, flag, fromJson, like, numeric, toJson } from "./queries";
 import type { Flag, NullableJson } from "./queries";
 import { sameDatabase } from "./transfer";
+import { seatLimit } from "./license";
+import { enterpriseEdition } from "./edition";
 
 // 账号的表、迁移和查询，只有基座的 accounts.ts 读写。模块要账号信息时用账号目录（useAccounts(...).directory），不读这几张表。
 type Role = "admin" | "user";
@@ -102,9 +104,26 @@ export async function withSetupStore<T>(dataDirectory: string, target: DatabaseC
 }
 
 function accountStore(db: Kysely<Tables>, mysql: boolean) {
+  const seatsUsed = (trx = db) => count(trx.selectFrom("multiTenantUser").where("role", "=", "user")
+    .where("disabled", "=", 0).select(eb => eb.fn.countAll().as("value")));
+  async function withSeat<T>(allocate: boolean, action: (trx: Kysely<Tables>) => Promise<T>, id?: string) {
+    const limit = allocate ? seatLimit() : null;
+    if (limit === null) return action(db);
+    return db.transaction().execute(async trx => {
+      // MySQL 多进程先锁同一管理员行，再建立计数快照。SQLite 写入仍由账号队列串行执行。
+      const admin = trx.selectFrom("multiTenantUser").select("id").where("role", "=", "admin").orderBy("id").limit(1);
+      await (mysql ? admin.forUpdate() : admin).executeTakeFirstOrThrow();
+      const needsSeat = !id || await trx.selectFrom("multiTenantUser").select("id").where("id", "=", id)
+        .where("role", "=", "user").where("disabled", "=", 1).executeTakeFirst();
+      if (needsSeat && await seatsUsed(trx) >= limit) throw Object.assign(new Error("企业授权席位已满，请先禁用闲置成员或扩容"), { status: 409 });
+      return action(trx);
+    });
+  }
   return {
+    seatsUsed,
     /** 是否允许自助注册；还没设置过时允许。 */
     async getRegistrationEnabled() {
+      if (enterpriseEdition) return false;
       const row = await db.selectFrom("multiTenantAuthSettings").select("registrationEnabled").where("id", "=", 1).executeTakeFirst();
       return row ? !!numeric(row.registrationEnabled) : true;
     },
@@ -127,8 +146,8 @@ function accountStore(db: Kysely<Tables>, mysql: boolean) {
       return row && userOf(row);
     },
     async createUser(user: Pick<UserRecord, "id" | "userName" | "userNameKey" | "passwordHash" | "createdAt" | "role">) {
-      await db.insertInto("multiTenantUser").values({ ...user, failedAttempts: 0, lockedUntil: 0, settings: toJson({}), settingsRevision: 0,
-        disabled: 0, authVersion: 0, lastLoginAt: 0 }).execute();
+      await withSeat(user.role === "user", trx => trx.insertInto("multiTenantUser").values({ ...user, failedAttempts: 0, lockedUntil: 0, settings: toJson({}), settingsRevision: 0,
+        disabled: 0, authVersion: 0, lastLoginAt: 0 }).execute());
     },
     async updateUser(id: string, values: Pick<UserRecord, "failedAttempts" | "lockedUntil">, expectedAuthVersion?: number) {
       let query = db.updateTable("multiTenantUser").set(values).where("id", "=", id);
@@ -171,8 +190,8 @@ function accountStore(db: Kysely<Tables>, mysql: boolean) {
     },
     // 只改状态确实不同的成员：返回 false 时是账号不存在、不是成员或已经是这个状态。
     async setUserDisabled(id: string, disabled: boolean) {
-      return changed(await db.updateTable("multiTenantUser").set(eb => ({ disabled: flag(disabled), failedAttempts: 0, lockedUntil: 0, authVersion: eb("authVersion", "+", 1) }))
-        .where("id", "=", id).where("role", "=", "user").where("disabled", "=", flag(!disabled)).executeTakeFirst()) === 1;
+      return changed(await withSeat(!disabled, trx => trx.updateTable("multiTenantUser").set(eb => ({ disabled: flag(disabled), failedAttempts: 0, lockedUntil: 0, authVersion: eb("authVersion", "+", 1) }))
+        .where("id", "=", id).where("role", "=", "user").where("disabled", "=", flag(!disabled)).executeTakeFirst(), id)) === 1;
     },
     async resetUserPassword(id: string, passwordHash: string) {
       return changed(await db.updateTable("multiTenantUser").set(eb => ({ passwordHash, failedAttempts: 0, lockedUntil: 0, authVersion: eb("authVersion", "+", 1) }))

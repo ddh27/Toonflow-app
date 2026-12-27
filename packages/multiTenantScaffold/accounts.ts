@@ -3,6 +3,8 @@ import { z } from "zod";
 import { openAccountStore, withSetupStore } from "./accountTables";
 import type { AccountStore, ListAccountOptions, ManagedAccount } from "./accountTables";
 import type { DatabaseConnection } from "./connection";
+import { licenseStatus, seatLimit } from "./license";
+import { enterpriseEdition } from "./edition";
 
 export type { ListAccountOptions, ManagedAccount } from "./accountTables";
 
@@ -51,6 +53,10 @@ function createAccounts(dataDirectory: string) {
     const current = queue.then(action);
     queue = current.then(() => {}, () => {});
     return current;
+  }
+  async function checkLicense(db: AccountStore) {
+    const limit = seatLimit();
+    if (limit !== null && await db.seatsUsed() > limit) fail("启用成员数超过授权席位，请联系管理员", 403);
   }
   async function createWebSession(db: AccountStore, user: AccountIdentity, authVersion = 0) {
     const token = randomBytes(32).toString("hex");
@@ -109,6 +115,7 @@ function createAccounts(dataDirectory: string) {
       return !!db && await db.hasAdminUser() && await db.getRegistrationEnabled();
     },
     async setRegistrationEnabled(enabled: boolean) {
+      if (enterpriseEdition && enabled) fail("企业版仅允许管理员创建账号", 403);
       const value = z.boolean().parse(enabled);
       await (await getDatabase() ?? fail("请先设置超级管理员账号", 409)).setRegistrationEnabled(value);
       return value;
@@ -152,6 +159,12 @@ function createAccounts(dataDirectory: string) {
       });
     },
     /** 成员账号列表（不含管理员），分页；后台的账号列表骨架用它。 */
+    async entitlement() {
+      if (!enterpriseEdition) fail("接口不存在", 404);
+      const db = await getDatabase();
+      if (!db) fail("请先设置超级管理员账号", 409);
+      return { ...licenseStatus(), used: await db.seatsUsed() };
+    },
     async list(options: ListAccountOptions) {
       const input = accountListSchema.parse(options);
       const db = await getDatabase();
@@ -212,6 +225,7 @@ function createAccounts(dataDirectory: string) {
           fail("账号或密码错误", 401);
         }
         if (user.disabled) fail("账号已禁用", 403);
+        if (user.role === "user") await checkLicense(db);
         if (!await db.completeUserLogin(user.id, user.authVersion, now)) fail("账号状态已变更，请重新登录", 401);
         return createWebSession(db, { id: user.id, userName: user.userName, role: user.role }, user.authVersion);
       });
@@ -247,8 +261,9 @@ function createAccounts(dataDirectory: string) {
       if (!session || session.role !== role || session.expiresAt <= Date.now()) return null;
       const user = await db.getUserById(session.userId);
       // 角色以账号行为准；旧方案签发的超管会话没有对应账号行，在此失效，需重新登录。
-      return user && !user.disabled && user.authVersion === session.authVersion && user.role === session.role
-        ? { id: user.id, userName: user.userName, role: user.role } : null;
+      if (!user || user.disabled || user.authVersion !== session.authVersion || user.role !== session.role) return null;
+      if (user.role === "user") await checkLicense(db);
+      return { id: user.id, userName: user.userName, role: user.role };
     },
     async readUserSettings(userId: string) {
       const db = await getDatabase();

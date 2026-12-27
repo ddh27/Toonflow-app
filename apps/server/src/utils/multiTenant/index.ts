@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { enterpriseEdition } from "@toonflow/multi-tenant-scaffold";
 import { cloudStorageRoot } from "@/utils/storage";
 import type { Identity } from "./context";
 import { verifyCaptcha } from "./accounts";
@@ -22,6 +23,7 @@ export { setupStepsSchema } from "./startup";
 export { modules } from "./modules";
 
 export async function registerUser(req: Request, res: Response, userName: string, password: string) {
+  if (enterpriseEdition) throw Object.assign(new Error("企业版仅允许管理员创建账号"), { status: 403 });
   await verifyCaptcha(req, res, "register");
   const registration = requireCapability<Pick<typeof import("./accounts"), "registerUser">>("account.registration");
   return registration.registerUser(req, res, userName, password);
@@ -41,7 +43,7 @@ export async function userSession(req: Request) {
   if (!isEnabled()) return { user: null, enabled: false, cloudStorage };
   assertUserRequest(req);
   const user = await modules.identity.authenticate(req);
-  return { ...await moduleSession(user), user, enabled: true, cloudStorage };
+  return { ...await moduleSession(user), user, enabled: true, cloudStorage, enterpriseEdition };
 }
 
 export async function state(req: Request) {

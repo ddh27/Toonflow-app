@@ -17,6 +17,8 @@ export const billingCreditSchema = z.strictObject({
 });
 const pageShape = { page: z.number().int().min(1).max(100000000), pageSize: z.number().int().min(1).max(100) };
 export const billingChargeListSchema = z.strictObject({
+  projectId: z.union([z.uuid(), z.literal("unassigned")]).optional(),
+  report: z.enum(["summary", "export"]).optional(),
   search: z.string().trim().max(64), status: z.enum(["all", "reserved", "settled", "released"]), ...pageShape,
 });
 // 充值只走支付：成员下单时选一种已启用的支付方式（支付驱动），付款后由支付服务的通知或主动查单自动到账。
@@ -101,7 +103,23 @@ export type BillingSettlement = { amount: string; capped: boolean; status: "sett
 export type BillingPage<Item> = { items: Item[]; total: number; page: number; pageSize: number };
 export type BillingChargeList = z.infer<typeof billingChargeListSchema>;
 // 后台任务记录：每次按量计费的请求一条。
+export type ProjectCost = {
+  projectId: string | null; projectName: string | null; count: number;
+  settled: string; reserved: string; released: string;
+};
+export type ChargeReport = BillingPage<BillingCharge> & { projects: ProjectCost[] };
 export type BillingCharge = {
+  usage: Record<string, number>;
+  capped: boolean;
+  projectId: string | null;
+  projectName: string | null;
+  teamId: string | null;
+  submissionId: string | null;
+  routeId: string;
+  reserved: string;
+  settled: string;
+  released: string;
+  updatedAt: number;
   payerUserId?: string;
   payerName?: string;
   id: string;

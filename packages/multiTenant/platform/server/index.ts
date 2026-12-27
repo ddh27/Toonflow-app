@@ -102,5 +102,11 @@ export default {
     const maintenance = await readMaintenance();
     return maintenance.enabled ? maintenance.message || "站点维护中，请稍后再来" : undefined;
   },
+  auditLoginFailure(ip, status) {
+    void trackBackground(accessControl(() => platform.audit.record({
+      actorId: "anonymous", actorName: "未认证访客", method: "POST", path: "/api/multitenant/login", status,
+      detail: { action: "后台登录失败" }, ip, createdAt: Date.now(),
+    }))).catch(error => console.error("[操作日志] 写入失败", error));
+  },
   audit: auditAdminChange,
 } satisfies HostModule;

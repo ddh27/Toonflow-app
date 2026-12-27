@@ -4,7 +4,7 @@
       <el-button size="small" text :icon="IconRefresh" :loading="loading" :disabled="busy" @click="reload">{{ translate("刷新") }}</el-button>
       <el-button size="small" type="primary" :icon="IconPlus" :disabled="busy || !loaded" @click="openProvider()">{{ translate("添加供应商") }}</el-button>
     </div>
-    <p class="pageDescription">{{ translate("登录 Toonflow 即可同步文本和媒体模型，其他供应商按分类添加。连接后，在「模型路由」选择成员可用的模型。") }}</p>
+    <p class="pageDescription">{{ enterpriseEdition ? translate("请添加企业批准的供应商，再到「模型路由」选择成员可用的模型。") : translate("登录 Toonflow 即可同步文本和媒体模型，其他供应商按分类添加。连接后，在「模型路由」选择成员可用的模型。") }}</p>
     <el-alert v-if="requestError" :title="requestError" type="error" :closable="false" showIcon />
     <el-tabs v-model="activeTab" class="kindTabs">
       <el-tab-pane :label="translate('文本供应商')" name="text" />
@@ -16,7 +16,7 @@
     </div>
     <section v-loading="loading" class="providerList" :aria-busy="loading">
       <!-- 文本和媒体共用站点的 Toonflow 授权。 -->
-      <el-card v-if="showOfficial" class="officialProvider" shadow="never">
+      <el-card v-if="!enterpriseEdition && showOfficial" class="officialProvider" shadow="never">
         <div class="officialContent">
           <div class="officialMark" aria-hidden="true"><img class="officialLogo" :src="toonflowLogo" alt="" /></div>
           <div class="officialInfo">
@@ -60,7 +60,7 @@
           </div>
         </el-card>
       </div>
-      <p v-if="!showOfficial && !visibleProviders.length" class="noMatch" role="status">
+      <p v-if="(enterpriseEdition || !showOfficial) && keyword && !visibleProviders.length" class="noMatch" role="status">
         {{ translate("当前分类没有匹配的供应商或模型") }}
         <el-button link type="primary" @click="search = ''">{{ translate("清空搜索") }}</el-button>
       </p>
@@ -96,7 +96,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from "vue";
+import { computed, h, inject, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from "vue";
+import { enterpriseEditionKey } from "@toonflow/multi-tenant-scaffold/admin/types";
 import { t, translate } from "@toonflow/i18n/vue";
 import { IconPencil, IconPlus, IconRefresh, IconSearch } from "@tabler/icons-vue";
 import toonflowLogo from "@toonflow/assets/logo.svg";
@@ -131,6 +132,7 @@ const loading = ref(false);
 const saving = ref(false);
 const cloudSaving = ref(false);
 const cloudConfigured = ref(false);
+const enterpriseEdition = inject(enterpriseEditionKey, false);
 const cloudVisible = ref(false);
 const cloudError = ref("");
 const loginForm = reactive({ userName: "", password: "", captcha: "", originalCaptcha: "" });

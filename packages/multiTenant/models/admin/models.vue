@@ -76,7 +76,7 @@
     </div>
     <p v-else-if="rows.length" class="emptyText" role="status">{{ translate("没有符合筛选条件的模型") }}</p>
     <div v-else-if="!requestError && !availableError" class="infoCard noModels">
-      <span>{{ translate("先在供应商管理中添加模型或同步云端模型。") }}</span>
+      <span>{{ translate("先在供应商管理中添加模型。") }}</span>
       <routeLink :to="{ name: 'multiTenantProviders' }">{{ translate("前往供应商管理") }}</routeLink>
     </div>
 

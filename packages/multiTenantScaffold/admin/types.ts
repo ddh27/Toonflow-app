@@ -73,6 +73,7 @@ export type AdminShell = {
 };
 // UMD 各有独立的模块作用域，同一个注入契约必须跨包共享键。
 export const adminShellKey: InjectionKey<AdminShell> = Symbol.for("toonflow.multiTenant.adminShell.v1");
+export const enterpriseEditionKey: InjectionKey<boolean> = Symbol.for("toonflow.multiTenant.enterpriseEdition.v1");
 
 /**
  * 宿主提供的驱动界面（页面用 inject 取）：驱动卡片列表与安装驱动窗口，文件存储、数据库与模块里的可插拔驱动共用同一套。

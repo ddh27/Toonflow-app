@@ -3,6 +3,13 @@
     <div v-if="section === 'list'" class="pageActions inlineActions">
       <el-button size="small" type="primary" :icon="IconPlus" :disabled="mutationBusy" @click="openCreate">{{ translate("新增账号") }}</el-button>
     </div>
+    <el-alert v-if="entitlement" :closable="false" :type="licenseWarning ? 'warning' : 'info'" showIcon
+      :title="licenseTitle">
+      <p v-if="licenseWarning">{{ licenseWarning }}</p>
+      <p>站点标识 {{ entitlement.site }}</p>
+      <p v-if="entitlement.license">授权编号 {{ entitlement.license.id }}</p>
+      <el-button link type="primary" @click="loadEntitlement">刷新授权</el-button>
+    </el-alert>
     <div class="adminTabs" role="group" :aria-label="translate('用户管理')">
       <button type="button" :aria-pressed="section === 'list'" @click="selectSection('list')">{{ translate("账号列表") }}</button>
       <button id="adminRegistrationTab" type="button" :aria-pressed="section === 'registration'" @click="selectSection('registration')">{{ translate("注册设置") }}</button>
@@ -16,8 +23,11 @@
     <el-alert v-if="section === 'list' && listError" :title="listError" type="error" :closable="false" showIcon />
     <accountList v-show="section === 'list'" ref="list" @resetFilters="status = 'all'" :request="request" :disabled="mutationBusy" :status="status" :actionsWidth="170" @sessionExpired="emit('sessionExpired')">
       <template #empty>
-        {{ translate("还没有成员。可直接新增账号，或允许成员自行注册。") }}
-        <el-button type="primary" link @click="selectSection('registration')">{{ translate("查看注册设置") }}</el-button>
+        <template v-if="enterprise">还没有成员。请点击“新增账号”为成员创建账号。</template>
+        <template v-else>
+          {{ translate("还没有成员。可直接新增账号，或允许成员自行注册。") }}
+          <el-button type="primary" link @click="selectSection('registration')">{{ translate("查看注册设置") }}</el-button>
+        </template>
       </template>
       <template #summary="{ account }">
         <el-tag :type="account.disabled ? 'info' : 'success'" size="small">{{ account.disabled ? translate("已禁用") : translate("已启用") }}</el-tag>
@@ -79,11 +89,12 @@
 
 <script setup lang="ts">
 import { locale, t, translate } from "@toonflow/i18n/vue";
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { computed, inject, onMounted, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { IconPlus } from "@tabler/icons-vue";
 import { ElAlert, ElButton, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElMessageBox, ElOption, ElSelect, ElTableColumn, ElTag, type InputInstance } from "element-plus";
 import { useAdminSection } from "@toonflow/multi-tenant-scaffold/admin/routes";
 import accountList from "@toonflow/multi-tenant-scaffold/admin/accountList";
+import { enterpriseEditionKey } from "@toonflow/multi-tenant-scaffold/admin/types";
 import type { AdminAccount, AdminRequest, AdminUser } from "@toonflow/multi-tenant-scaffold/admin/types";
 import registrationPolicy from "./registrationPolicy.vue";
 import "element-plus/es/components/alert/style/css";
@@ -130,6 +141,36 @@ const timeFormat = computed(() => new Intl.DateTimeFormat(locale.value, {
 let mutationRequest: AbortController | undefined;
 let confirmingState = false;
 let disposed = false;
+const enterprise = inject(enterpriseEditionKey, false);
+type Entitlement = { site: string; used: number; reason: string; license: null | { id: string; customer: string; seats: number; expiresAt: number } };
+const entitlement = ref<Entitlement>();
+const licenseTitle = computed(() => {
+  const state = entitlement.value;
+  if (!state?.license) return `内部试点 · 已启用 ${state?.used ?? 0} 人`;
+  const { customer, seats, expiresAt } = state.license;
+  return `${customer} · 席位 ${state.used} / ${seats} · 到期 ${formatTime(expiresAt)}`;
+});
+const licenseWarning = computed(() => {
+  const state = entitlement.value;
+  if (!state?.license || state.reason) return state?.reason;
+  if (state.used > state.license.seats) return "启用人数超额，成员访问已暂停，请先停用闲置账号或扩容。";
+  if (state.license.expiresAt - Date.now() <= 30 * 86400000) return "授权将在 30 天内到期，请安排续签。";
+  return state.used === state.license.seats ? "席位已满" : "";
+});
+let licenseRequest: AbortController | undefined;
+async function loadEntitlement() {
+  if (!enterprise || disposed) return;
+  licenseRequest?.abort();
+  licenseRequest = new AbortController();
+  const { signal } = licenseRequest;
+  try {
+    const state = await props.request<Entitlement>({ method: "GET", url: "/api/multiTenant/auth/entitlement", signal });
+    if (!signal.aborted) entitlement.value = state;
+  } catch (cause) {
+    if (!signal.aborted) listError.value = errorMessage(cause, "无法读取授权");
+  }
+}
+onMounted(loadEntitlement);
 
 watch([formUserName, formPassword, passwordConfirm], () => {
   userNameError.value = "";
@@ -211,6 +252,7 @@ async function saveForm() {
     formPassword.value = "";
     passwordConfirm.value = "";
     // 新增后回到第一页、清掉筛选，让新账号出现在列表里；状态筛选变了的话骨架会自己重新读取。
+    if (!target) void loadEntitlement();
     if (target) await list.value?.reload();
     else if (status.value === "all") await list.value?.reset();
     else list.value?.clearFilters();
@@ -238,6 +280,7 @@ async function changeState(user: AdminAccount) {
     await props.request({ method: "PUT", url: "/api/multiTenant/auth/users/state", data: { id: target.id, disabled: target.disabled }, signal: request.signal });
     if (disposed || request.signal.aborted) return;
     ElMessage.success(target.disabled ? translate("账号已禁用") : translate("账号已启用"));
+    void loadEntitlement();
     await list.value?.reload();
   } catch (cause) {
     if (!disposed && !request.signal.aborted && cause !== "cancel" && cause !== "close") listError.value = errorMessage(cause, translate("账号操作失败，请重试"));
@@ -249,6 +292,7 @@ async function changeState(user: AdminAccount) {
 
 onBeforeUnmount(() => {
   disposed = true;
+  licenseRequest?.abort();
   mutationRequest?.abort();
   if (confirmingState) ElMessageBox.close();
   formPassword.value = "";

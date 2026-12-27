@@ -1,7 +1,18 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { changed, columnTypes, count, createIndex, engine, isDuplicate, like, numeric, openModule } from "@toonflow/multi-tenant-scaffold";
-import type { Kysely, ModuleSchema } from "@toonflow/multi-tenant-scaffold";
+import { enterpriseEdition, fromJson, toJson, changed, columnTypes, count, createIndex, engine, isDuplicate, like, numeric, openModule } from "@toonflow/multi-tenant-scaffold";
+import type { Kysely, ModuleSchema, NullableJson } from "@toonflow/multi-tenant-scaffold";
 import type { GroupAdminQuery, GroupCommand, GroupMembersQuery } from "./groups";
+
+import type { TeamGrant } from "./teamAdmin/contract";
+
+const initialGrant = enterpriseEdition ? toJson({ role: "restricted", projectIds: [] }) : null;
+function grantOf(value: unknown): TeamGrant {
+  // 历史成员沿用原有共享范围，新入队在 addMember 显式赋权。
+  return value === null ? { role: "producer", projectIds: null } : fromJson<TeamGrant>(value);
+}
+export function allowsProject(grant: TeamGrant, id: string) {
+  return (grant.role === "producer" || grant.role === "editor") && (grant.projectIds === null || grant.projectIds.includes(id));
+}
 
 // 每个账号保留唯一的付款归属。个人付费用固定值，与团队的 UUID 分开。
 const personalPayer = "personal";
@@ -11,7 +22,7 @@ type Tables = {
     id: string; scope: string; ownerUserId: string; successorId: string | null; sharingId: string | null;
     name: string; inviteCode: string; createdAt: number; revision: number;
   };
-  multiTenantSponsorMember: { scope: string; userId: string; teamId: string; limitMicros: number | null };
+  multiTenantSponsorMember: { accessGrant: NullableJson; scope: string; userId: string; teamId: string; limitMicros: number | null };
   multiTenantSponsorLimit: { teamId: string; userId: string; limitMicros: number | null };
 };
 const schema: ModuleSchema = {
@@ -96,6 +107,14 @@ const schema: ModuleSchema = {
         await createIndex(db, "multiTenantSponsorSharing", "multiTenantSponsorTeam", ["sharingId", "ownerUserId"]);
       },
     },
+    "0006MemberAccess": {
+      async up(db) {
+        const table = (await db.introspection.getTables()).find(item => item.name.toLowerCase() === "multitenantsponsormember");
+        if (!table?.columns.some(column => column.name.toLowerCase() === "accessgrant")) {
+          await db.schema.alterTable("multiTenantSponsorMember").addColumn("accessGrant", columnTypes(dialect).json).execute();
+        }
+      },
+    },
   }),
 };
 
@@ -136,12 +155,12 @@ export async function openGroups(directory: string, scope: string) {
       if (payer.teamId !== personalPayer) fail("你已有团队，不能重复创建或加入", 409);
       const previous = await trx.selectFrom("multiTenantSponsorLimit").select("limitMicros")
         .where("teamId", "=", teamId).where("userId", "=", userId).executeTakeFirst();
-      await trx.updateTable("multiTenantSponsorMember").set({ teamId, limitMicros: previous?.limitMicros ?? null })
+      await trx.updateTable("multiTenantSponsorMember").set({ teamId, accessGrant: initialGrant, limitMicros: previous?.limitMicros ?? null })
         .where("scope", "=", scope).where("userId", "=", userId).execute();
       return;
     }
     try {
-      await trx.insertInto("multiTenantSponsorMember").values({ scope, teamId, userId, limitMicros: null }).execute();
+      await trx.insertInto("multiTenantSponsorMember").values({ scope, teamId, userId, accessGrant: initialGrant, limitMicros: null }).execute();
     } catch (cause) {
       if (isDuplicate(cause)) fail("你已有团队，不能重复创建或加入", 409);
       throw cause;
@@ -221,15 +240,35 @@ export async function openGroups(directory: string, scope: string) {
       await updateTeam(trx, teamId, revision, { sharingId });
       return sharingId;
     },
-    async canUseSharedProject(userId: string, ownerUserId: string, sharingId: string, transaction?: unknown) {
+    async imageTeam(userId: string, transaction?: unknown, publish = false) {
+      const trx = transaction as Kysely<Tables> | undefined;
+      const lookup = members(trx ?? db).select(["teamId", "accessGrant"]).where("userId", "=", userId);
+      const assignment = await lookup.executeTakeFirst();
+      if (!assignment || assignment.teamId === personalPayer) return;
+      const query = teams(trx ?? db).select(["id", "sharingId", "ownerUserId", "revision"]).where("id", "=", assignment.teamId);
+      const team = await (trx ? locked(query) : query).executeTakeFirst();
+      if (!team || !await findCaptain(trx ?? db, team.id, team.ownerUserId)) return;
+      const current = trx ? await locked(lookup).executeTakeFirst() : assignment;
+      if (!current || current.teamId !== team.id) return stale();
+      const { role } = grantOf(current.accessGrant);
+      if (userId !== team.ownerUserId && role !== "producer" && role !== "artist") return;
+      if (trx && publish && userId === team.ownerUserId && !team.sharingId) {
+        team.sharingId = randomUUID();
+        await updateTeam(trx, team.id, team.revision, { sharingId: team.sharingId });
+        team.revision++;
+      }
+      return team;
+    },
+    async canAccessProject(userId: string, ownerUserId: string, sharingId: string, projectId: string, transaction?: unknown) {
       const trx = transaction as Kysely<Tables> | undefined;
       const query = teams(trx ?? db).select("id").where("ownerUserId", "=", ownerUserId).where("sharingId", "=", sharingId);
       const team = await (trx ? locked(query) : query).executeTakeFirst();
       if (!team) return false;
-      const membership = members(trx ?? db).select("teamId").where("userId", "=", userId).where("teamId", "=", team.id);
-      return !!await (trx ? locked(membership) : membership).executeTakeFirst();
+      const membership = members(trx ?? db).select("accessGrant").where("userId", "=", userId).where("teamId", "=", team.id);
+      const row = await (trx ? locked(membership) : membership).executeTakeFirst();
+      return !!row && allowsProject(grantOf(row.accessGrant), projectId);
     },
-    async updateMember(actor: string, input: Extract<GroupCommand, { action: "leave" | "remove" | "limit" }>) {
+    async updateMember(actor: string, input: Extract<GroupCommand, { action: "leave" | "remove" | "limit" | "grant" }>) {
       const { teamId, revision } = input;
       const userId = input.action === "leave" ? actor : input.userId;
       await db.transaction().execute(async trx => {
@@ -240,8 +279,9 @@ export async function openGroups(directory: string, scope: string) {
         if (!target) fail("团队成员不存在", 404);
         if (team.revision !== revision) stale();
         const change: TeamChange = {};
-        if (input.action === "limit") {
-          await trx.updateTable("multiTenantSponsorMember").set({ limitMicros: input.limitMicros })
+        if (input.action === "limit" || input.action === "grant") {
+          const fields = input.action === "grant" ? { accessGrant: toJson(input.grant) } : { limitMicros: input.limitMicros };
+          await trx.updateTable("multiTenantSponsorMember").set(fields)
             .where("scope", "=", scope).where("teamId", "=", teamId).where("userId", "=", userId).execute();
         } else {
           await leaveTeam(trx, teamId, userId, target.limitMicros);
@@ -268,7 +308,7 @@ export async function openGroups(directory: string, scope: string) {
     },
     async dashboard(userId: string) {
       return db.transaction().execute(async trx => {
-        const member = await members(trx).select(["teamId", "limitMicros"]).where("userId", "=", userId).executeTakeFirst();
+        const member = await members(trx).select(["teamId", "limitMicros", "accessGrant"]).where("userId", "=", userId).executeTakeFirst();
         if (!member || member.teamId === personalPayer) return null;
         const team = await teams(trx).where("id", "=", member.teamId)
           .select(["id", "name", "revision", "ownerUserId", "inviteCode", "successorId", "sharingId"]).executeTakeFirst();
@@ -283,10 +323,10 @@ export async function openGroups(directory: string, scope: string) {
           const memberCount = numeric(totals.total);
           transfer = { userId: successorId, memberCount, unlimitedCount: memberCount - numeric(totals.limited) };
         }
-        if (!owner) return { ...info, transfer, members: [{ userId, limitMicros: member.limitMicros }] };
+        if (!owner) return { ...info, transfer, members: [{ userId, limitMicros: member.limitMicros, grant: grantOf(member.accessGrant) }] };
         const rows = await members(trx).where("teamId", "=", team.id).where("userId", "!=", userId)
-          .select(["userId", "limitMicros"]).orderBy("userId").execute();
-        return { ...info, inviteCode, transfer, members: rows };
+          .select(["userId", "limitMicros", "accessGrant"]).orderBy("userId").execute();
+        return { ...info, inviteCode, transfer, members: rows.map(({ accessGrant, ...row }) => ({ ...row, grant: grantOf(accessGrant) })) };
       });
     },
     async admin({ page, pageSize, search }: GroupAdminQuery, ownerIds: string[]) {
@@ -315,8 +355,8 @@ export async function openGroups(directory: string, scope: string) {
         if (team.revision !== revision) stale();
         const query = members(trx).where("teamId", "=", teamId).where("userId", "!=", team.ownerUserId);
         const total = await count(query.select(eb => eb.fn.countAll().as("value")));
-        const items = await query.select(["userId", "limitMicros"]).orderBy("userId").offset((page - 1) * pageSize).limit(pageSize).execute();
-        return { page, pageSize, total, items };
+        const items = await query.select(["userId", "limitMicros", "accessGrant"]).orderBy("userId").offset((page - 1) * pageSize).limit(pageSize).execute();
+        return { page, pageSize, total, items: items.map(({ accessGrant, ...row }) => ({ ...row, grant: grantOf(accessGrant) })) };
       });
     },
   };

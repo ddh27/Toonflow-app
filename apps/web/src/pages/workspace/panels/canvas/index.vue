@@ -74,6 +74,8 @@
         @create="createEmptyNode" />
       <canvasViewportHint v-if="active && !settingsVisible && project?.directory && canvasReady" :key="canvasId" />
       <canvasMenu ref="canvasMenuRef" v-model:canvasId="canvasId" :directory="project?.directory" :initialCanvasId="initialCanvasId" :preferredCanvasId="preferredCanvasId" :activateCanvas="activateCanvas" :flushSave="flushCanvases ?? flushCanvasSave" :beforeApply="() => firstTypesSettled" :setRevision="setDiskRevision" :getDraft="getCanvasDraft">
+        <el-button v-if="canManageImages" @click="openImages()">素材中心</el-button>
+        <el-button v-if="canManageImages" @click="reviewDialog = true">样片审阅</el-button>
         <assetLibrary v-if="!publicWeb" ref="assetLibraryRef" v-model="assetsVisible" :directory="project?.directory" />
         <!-- 保存失败后常驻在画布菜单下方，保存成功才消失；悬停显示原因。 -->
         <el-tag v-if="canvasId && saveFailed" type="danger" role="status" :title="canvasSaveError">未保存</el-tag>
@@ -123,6 +125,13 @@
       <nodeSearch ref="nodeSearchRef" :disabled="!active || settingsVisible || !canvasId || !project?.directory" />
       <collabOverlay v-if="collab.room && canvasId" :canvasId="canvasId" :clients="collab.room.clients" />
     </vue-flow>
+    <el-dialog v-if="canManageImages && project?.directory && reviewDialog" v-model="reviewDialog" title="样片审阅" width="min(1060px, 95vw)" alignCenter appendToBody destroyOnClose>
+      <projectReviews :key="JSON.stringify([project.directory, canvasId])" :directory="project.directory" :videos="videoCandidates" :images="imageCandidates" />
+    </el-dialog>
+    <el-dialog v-if="canManageImages && imageDialog" v-model="imageDialog" title="素材中心" width="min(1080px, 94vw)" appendToBody destroyOnClose alignCenter>
+      <projectImages :key="JSON.stringify([project?.directory, canvasId])" :directory="project?.directory" :shared="!!project?.shared" :candidates="imageCandidates"
+        :initialPath="initialImage" @insert="insertProjectImage" />
+    </el-dialog>
     <el-dialog v-if="!publicWeb" :modelValue="!!(assetSelection || assetPick)" class="referenceAssetDialog" title="全局素材库" width="min(1200px, 88vw)" alignCenter appendToBody destroyOnClose @update:modelValue="finishAssetSelection(); finishAssetPick()">
       <assetLibrary :modelValue="!!(assetSelection || assetPick)" expanded :canSelect="canSelectAsset" :selecting="assetSelecting"
         :accept="assetPick?.accept" :selectionOrder="selectionOrder" @select="selectAsset" />
@@ -200,6 +209,9 @@ import canvasMenu from "./components/canvasMenu.vue";
 import canvasControls from "./components/canvasControls.vue";
 import canvasEmpty from "./components/canvasEmpty.vue";
 import canvasViewportHint from "./components/canvasViewportHint.vue";
+import projectReviews from "@/components/projectReviews.vue";
+import projectImages from "@/components/projectImages.vue";
+import type { ProjectImage } from "@/lib/workspaceProjects";
 import assetLibrary from "./components/assetLibrary.vue";
 import groupNode from "./components/groupNode.vue";
 import selectionToolbar from "./components/selectionToolbar.vue";
@@ -215,7 +227,7 @@ import { useNodeEvent } from "@toonflow/nodes-scaffold/nodeEvent";
 import type { NodeDocumentContext, NodeDocumentState } from "@toonflow/nodes-scaffold/nodeDocument";
 import { useNodeToolsContext } from "@toonflow/nodes-scaffold/nodeTools";
 import { useWorkspaceProject } from "@/stores/workspace";
-import { cloudStorage, publicWeb } from "@/stores/multiTenant";
+import { cloudStorage, enterpriseEdition, publicWeb } from "@/stores/multiTenant";
 import { generalSettings, settingsStorage } from "@/stores/settings";
 import { getShortcutBindings, shortcutLabel, shortcutMatches, shortcutPressed } from "@/lib/canvasShortcuts";
 import useWorkspaceFiles, { type TextSnapshot } from "@/lib/workspaceFiles";
@@ -407,7 +419,60 @@ provide("insertCanvasAsset", async (path: string) => {
   const context = { directory, availableNodes: availableNodes.value, signal: canvasController.signal, flow };
   await canvasHistory.batch(async () => { await importCanvasFiles([path], position, context); });
 });
-provide("saveNodeToAssets", publicWeb.value ? undefined : (label: string, outputs: { label: string; output: NodeOutput }[]) => assetLibraryRef.value?.openSave([{ label, outputs }]));
+const imageDialog = ref(false);
+const reviewDialog = ref(false);
+const initialImage = ref("");
+const canManageImages = computed(() => enterpriseEdition.value && publicWeb.value && !!project.value?.directory
+  && props.active && !props.settingsVisible && !!canvasId.value && canvasReady.value);
+const imageCandidates = computed(() => candidates("IMAGE"));
+const videoCandidates = computed(() => candidates("VIDEO"));
+function candidates(type: "IMAGE" | "VIDEO") {
+  if (!imageDialog.value && !reviewDialog.value) return [];
+  const images = new Map<string, { path: string; label: string }>();
+  for (const node of flow.getNodes.value) {
+    for (const { output } of getAssetOutputs(node.data ?? {})) {
+      if (output.dataType !== type || !output.value.url.startsWith("assets/")) continue;
+      if (type === "VIDEO" && !/\.mp4$/i.test(output.value.url)) continue;
+      const path = output.value.url;
+      images.set(path, { path, label: String(node.data?.label || path.split("/").pop()) });
+    }
+  }
+  return [...images.values()];
+}
+function openImages(path = "") {
+  if (!canManageImages.value) return;
+  initialImage.value = path;
+  imageDialog.value = true;
+}
+async function insertProjectImage(row: ProjectImage) {
+  const rect = canvasElement.value?.getBoundingClientRect();
+  if (!canManageImages.value || row.projectId !== project.value?.directory || !rect || !imageDialog.value) return;
+  const type = "remote-imageNode";
+  if (!availableNodes.value.some(node => node.type === type)) return void ElMessage.error("请先启用图片节点");
+  const canvas = canvasId.value;
+  imageDialog.value = false;
+  try {
+    const { width, height } = await useWorkspaceFiles(row.projectId).imageSize(row.path);
+    if (!canManageImages.value || canvasId.value !== canvas || project.value?.directory !== row.projectId) return;
+    // 图片节点默认内容高度为 240，卡片两侧各留 9。给上方标题留出间距。
+    const point = await freeScreenPoint(rect, Math.max(160, Math.ceil(240 * width / height) + 18), 290);
+    if (!canManageImages.value || canvasId.value !== canvas || project.value?.directory !== row.projectId) return;
+    const position = screenToFlowCoordinate({ x: point.x, y: point.y + 32 * viewport.value.zoom });
+    const image: NodeOutput = { dataType: "IMAGE", value: { url: row.path, mimeType: row.mimeType } };
+    await canvasHistory.batch(async () => {
+      addNodes({ id: crypto.randomUUID(), type, position, data: { label: row.name + " · V" + row.version, outputs: { image } } });
+    });
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "图片插入失败，请从项目素材重新取用");
+  }
+}
+provide("saveNodeToAssets", publicWeb.value && (!enterpriseEdition.value || project.value?.shared) ? undefined
+  : (label: string, outputs: { label: string; output: NodeOutput }[]) => {
+    if (!publicWeb.value) return assetLibraryRef.value?.openSave([{ label, outputs }]);
+    const image = outputs.find(item => item.output.dataType === "IMAGE" && item.output.value.url.startsWith("assets/"))?.output;
+    if (image?.dataType !== "IMAGE") return ElMessage.info("素材中心当前仅支持项目内的图片输出");
+    openImages(image.value.url);
+  });
 function saveSelectionToAssets(selection: GraphNode[]) {
   const nodes = getSelectionTree(selection, flow.getNodes.value).flatMap(node => {
     const outputs = getAssetOutputs(node.data ?? {});
@@ -595,6 +660,7 @@ function getCanvasContext() {
   return canvasId.value || canvasMenuRef.value?.initialized ? createCanvasContext(canvasId.value, canvasController.signal, workspaceController.signal) : undefined;
 }
 const canvasReady = computed(() => !!canvasId.value && !nodeListLoading.value && nodeLoads.size === 0);
+watch([canManageImages, canvasId, () => project.value?.directory], () => { imageDialog.value = false; reviewDialog.value = false; });
 const menuTarget = computed(() => props.active && !props.settingsVisible && canvasReady.value
   ? workspaceTarget(project.value?.directory, canvasId.value) : undefined);
 // 单节点菜单属于脚手架，只有菜单打开时才为目标节点创建扩展项。
@@ -926,9 +992,7 @@ function visibleArea(rect: DOMRect) {
 // （音频节点宽 360，白模预演高约 230），比它小的节点四周留得宽一些；上方工具条 64，下方卡片高 200、宽 660（节点的提示词卡片都是这个宽度），
 // 卡片横向按节点骨架 slotTransform 的规则跟着节点。可见区高度放不下整组时只保证工具条和节点完整、卡片尽量多露出（越靠上越优先）；
 // 宽度放不下卡片时只保证节点完整。卡片比估算的高、或插件节点比估算的大时仍可能露不全或压到别的节点。
-async function freeScreenPoint(rect: DOMRect): Promise<XYPosition> {
-  const nodeWidth = 360;
-  const nodeHeight = 240;
+async function freeScreenPoint(rect: DOMRect, nodeWidth = 360, nodeHeight = 240): Promise<XYPosition> {
   const groupHeight = 64 + nodeHeight + 200;
   const { x: viewX, y: viewY, zoom } = viewport.value;
   const area = visibleArea(rect);
@@ -958,10 +1022,10 @@ async function freeScreenPoint(rect: DOMRect): Promise<XYPosition> {
   }
   const found = points.sort((a, b) => a.distance - b.distance).find(({ point }) => free(screenToFlowCoordinate(point)));
   if (found) return found.point;
-  // 可见区里没有空位：在画布上按格（横向 400、纵向 272，比估算的节点各宽出 40、32）从视口中心向外逐圈找，越过全部节点的范围后必有空位。
+  // 可见区里没有空位，从视口中心按节点大小逐圈向外找。
   // 格距取吸附网格 16 的倍数：center 开了吸附时是 16 的倍数，平移后节点菜单按同一个屏幕点再吸附一次，落点仍是找到的这一格。
-  const columnStep = 400;
-  const rowStep = 272;
+  const columnStep = Math.ceil((nodeWidth + 40) / 16) * 16;
+  const rowStep = Math.ceil((nodeHeight + 32) / 16) * 16;
   const center = screenToFlowCoordinate(origin);
   for (let ring = 0; ; ring++) {
     const near = boxes.filter(box => box.right > center.x - ring * columnStep && box.left < center.x + ring * columnStep + nodeWidth

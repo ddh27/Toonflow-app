@@ -1,0 +1,19 @@
+FROM oven/bun:1.4.5 AS whisper
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl cmake g++ make
+WORKDIR /whisper
+COPY buildWhisper.ts /buildWhisper.ts
+RUN bun /buildWhisper.ts /whisper
+
+FROM oven/bun:1.4.5
+WORKDIR /app
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates ffmpeg fonts-noto-cjk fontconfig \
+    && mkdir -p /app/data && chown bun:bun /app/data
+COPY --from=whisper /whisper/build/bin/whisper-cli /usr/local/bin/whisper-cli
+COPY --from=whisper /whisper/LICENSE /usr/local/share/doc/whisper.cpp/LICENSE
+COPY --chown=bun:bun build ./build
+COPY --chown=bun:bun release.json license.txt thirdParty.json lgplThree.txt gplThree.txt ./
+USER bun
+ENV NODE_ENV=production TOONFLOW_DATA_DIR=/app/data
+EXPOSE 10888
+CMD ["bun", "--no-env-file", "build/server/index.js"]

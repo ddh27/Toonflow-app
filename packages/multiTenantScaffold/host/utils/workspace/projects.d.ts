@@ -20,3 +20,8 @@ export function projectRegistry(): ProjectRegistry;
 export function assertStorageAvailable(req: Request): Promise<void>;
 /** 管理员代成员导入或恢复项目时，分别传入已认证的操作人和占用空间的项目所有者。 */
 export function beginWorkspaceWrite(change: WriteChange, userId?: string, ownerUserId?: string): Promise<EventPermit | undefined>;
+
+export function resolveWorkspacePath(root: string, path: string, allowMissingParents?: boolean): Promise<{ directory: string; path: string }>;
+export function lockWorkspaceFiles(paths: string[]): () => void;
+export function commitFile(userId: string, permit: EventPermit | undefined, write: () => Promise<void>, verify: (transaction: unknown) => Promise<void>): Promise<boolean>;
+export function resolveWorkspace(req: Request, path: string): Promise<string>;

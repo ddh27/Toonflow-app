@@ -1,6 +1,6 @@
 <template>
   <el-dialog v-model="visible" class="providerDialog" :title="dialogTitle" :width="initial ? 'min(760px, calc(100vw - 32px))' : 'min(960px, calc(100vw - 32px))'" alignCenter appendToBody destroyOnClose :closeOnClickModal="false" :closeOnPressEscape="!busy" :showClose="!busy" @closed="closeEditor">
-    <el-tabs v-if="!initial" v-model="addMode" class="providerTabs">
+    <el-tabs v-if="!initial && !enterpriseEdition" v-model="addMode" class="providerTabs">
       <el-tab-pane :label="translate('内置供应商')" name="builtin" :disabled="busy" />
       <el-tab-pane :label="translate('自定义供应商')" name="custom" :disabled="busy" />
     </el-tabs>
@@ -132,7 +132,7 @@ import formCreate, { readValidatedForm, type Api, type Options } from "@toonflow
 import { copyProviderRules } from "@toonflow/provider-web/providerRules";
 import modelEditor from "@toonflow/provider-web/modelEditor";
 import type { MediaProviderModel } from "@toonflow/provider-web/types";
-import { readmeRendererKey } from "@toonflow/multi-tenant-scaffold/admin/types";
+import { enterpriseEditionKey, readmeRendererKey } from "@toonflow/multi-tenant-scaffold/admin/types";
 import type { ProviderConfiguration, ProviderDescription, ProviderInspection, ProviderKind, ProviderPreset } from "./providerTypes";
 import "element-plus/es/components/alert/style/css";
 import "element-plus/es/components/button/style/css";
@@ -160,6 +160,7 @@ const visible = defineModel<boolean>({ default: false });
 const emit = defineEmits<{ save: [provider: ProviderConfiguration] }>();
 // 宿主提供 Markdown 组件时用它显示供应商说明，否则按纯文本显示。
 const readmeRenderer = inject(readmeRendererKey, null);
+const enterpriseEdition = inject(enterpriseEditionKey, false);
 const availablePresets = shallowRef<ProviderPreset[]>([]);
 const presetsLoading = ref(false);
 const presetSourceLoading = ref(false);
@@ -252,7 +253,7 @@ watch([visible, () => props.kind], ([value]) => {
   if (!value) return;
   availablePresets.value = [];
   presetId.value = sourcePresetId.value = presetError.value = "";
-  method.value = props.initial ? (props.initial.source || props.kind === "media" ? "code" : "manual") : "preset";
+  method.value = props.initial || enterpriseEdition ? (props.initial?.source || props.kind === "media" ? "code" : "manual") : "preset";
   if (props.initial) applyDescription(props.initial);
 }, { immediate: true });
 

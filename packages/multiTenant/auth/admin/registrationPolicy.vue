@@ -2,17 +2,18 @@
   <div class="settingRow">
     <div class="settingInfo">
       <label class="rowTitle" for="accountPolicyRegistration">{{ translate("允许自助注册") }}</label>
-      <p id="accountPolicyRegistrationHint" class="description">{{ translate("开启后，用户可在登录页自行注册。关闭后仅管理员能新增账号，已有账号仍可登录。") }}</p>
+      <p id="accountPolicyRegistrationHint" class="description">{{ enterpriseEdition ? translate("企业版仅允许管理员创建账号") : translate("开启后，用户可在登录页自行注册。关闭后仅管理员能新增账号，已有账号仍可登录。") }}</p>
     </div>
     <el-button v-if="loadFailed" size="small" @click="load">{{ translate("重新读取") }}</el-button>
-    <el-switch v-else id="accountPolicyRegistration" :modelValue="registrationEnabled" :loading="saving" :disabled="saving || registrationEnabled === undefined"
+    <el-switch v-else id="accountPolicyRegistration" :modelValue="registrationEnabled" :loading="saving" :disabled="enterpriseEdition || saving || registrationEnabled === undefined"
       :aria-label="translate('允许自助注册')" aria-describedby="accountPolicyRegistrationHint" @change="change" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { translate } from "@toonflow/i18n/vue";
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { inject, onBeforeUnmount, onMounted, ref } from "vue";
+import { enterpriseEditionKey } from "@toonflow/multi-tenant-scaffold/admin/types";
 import { ElButton, ElMessage, ElSwitch } from "element-plus";
 import type { AdminRequest } from "@toonflow/multi-tenant-scaffold/admin/types";
 import "element-plus/es/components/button/style/css";
@@ -23,6 +24,7 @@ import "element-plus/es/components/switch/style/css";
 const props = defineProps<{ request: AdminRequest }>();
 const emit = defineEmits<{ sessionExpired: []; error: [message: string] }>();
 const registrationEnabled = ref<boolean>();
+const enterpriseEdition = inject(enterpriseEditionKey, false);
 const saving = ref(false);
 const loadFailed = ref(false);
 const controller = new AbortController();

@@ -82,6 +82,8 @@
 
       <template v-if="!owner">
         <dl v-for="person in team.members" :key="person.userId" class="myUsage">
+          <div v-if="team.permissions"><dt>协作角色</dt><dd>{{ roleNames[person.grant.role] }}</dd></div>
+          <div v-if="team.permissions && nearLimit(person)"><dt>预算提醒</dt><dd>已用及预占达到 80%</dd></div>
           <div><dt>{{ translate("累计消费") }}</dt><dd>{{ formatCredits(person.spentMicros) }}</dd></div>
           <div><dt>{{ translate("预占中") }}</dt><dd>{{ formatCredits(person.reservedMicros) }}</dd></div>
           <div><dt>{{ translate("累计限额") }}</dt><dd>{{ limitLabel(person) }}</dd></div>
@@ -106,11 +108,12 @@
           <div class="memberLine">
             <div class="accountName">
               <span class="avatar" aria-hidden="true">{{ Array.from(person.userName)[0]?.toUpperCase() }}</span>
-              <strong>{{ person.userName }}</strong>
+              <strong>{{ person.userName }}<small v-if="team.permissions"> · {{ roleNames[person.grant.role] }}</small></strong>
             </div>
             <div class="spent">
               <span class="amount"><span class="compactLabel">{{ translate("已消费") }}</span>{{ formatCredits(person.spentMicros) }}</span>
               <span v-if="person.reservedMicros" class="held">{{ t`预占 ${formatCredits(person.reservedMicros)}` }}</span>
+              <span v-if="team.permissions && nearLimit(person)" class="held">已用及预占达到 80%</span>
               <div v-if="person.limitMicros && person.spentMicros !== null && person.reservedMicros !== null" class="track" aria-hidden="true">
                 <span :style="{ width: percent(person.spentMicros, person.limitMicros) }"></span>
                 <span :style="{ width: percent(person.reservedMicros, person.limitMicros) }"></span>
@@ -129,6 +132,7 @@
               </el-button>
               <template #dropdown>
                 <el-dropdown-menu>
+                  <el-dropdown-item v-if="team.permissions" @click="editGrant(person)">协作权限</el-dropdown-item>
                   <el-dropdown-item :icon="IconAdjustments" @click="edit(person)">{{ translate("设置限额") }}</el-dropdown-item>
                   <el-dropdown-item :icon="IconCrown" :disabled="!!team.transfer" @click="confirmAction({ action: 'transfer', person })">
                     {{ translate("转让队长") }}
@@ -140,7 +144,27 @@
               </template>
             </el-dropdown>
           </div>
-          <form v-if="editing === person.userId" class="limitForm" @submit.prevent="saveLimit">
+          <form v-if="editing === person.userId && grant" class="grantForm" @submit.prevent="saveGrant">
+            <fieldset :disabled="locked">
+              <legend>协作权限 · {{ person.userName }}</legend>
+              <label v-for="(label, role) in roleNames" :key="role">
+                <input v-model="grant.role" type="radio" name="role" :value="role" /> {{ label }}
+              </label>
+              <template v-if="grant.role === 'producer' || grant.role === 'editor'">
+                <p>所选共享项目可编辑和生成，项目内文件对协作者可见。</p>
+                <label><input type="checkbox" :checked="grant.projectIds === null" @change="grant.projectIds = grant.projectIds === null ? [] : null" /> 全部共享项目（含以后共享）</label>
+                <div v-if="grant.projectIds !== null">
+                  <label v-for="project in team.projects.filter(item => item.shared)" :key="project.id">
+                    <input v-model="grant.projectIds" type="checkbox" :value="project.id" /> {{ project.name }}
+                  </label>
+                </div>
+              </template>
+              <p>素材权限涵盖全部团队发布的图片。调整权限不回收已有副本，也不改变个人项目和代付限额。</p>
+              <el-button :disabled="locked" @click="cancel">取消</el-button>
+              <el-button type="primary" nativeType="submit" :disabled="locked">保存权限</el-button>
+            </fieldset>
+          </form>
+          <form v-else-if="editing === person.userId" class="limitForm" @submit.prevent="saveLimit">
             <el-input ref="limitInputs" v-model="value" :disabled="locked" :maxlength="17" inputmode="decimal"
               :aria-label="translate('累计限额')" :placeholder="translate('不限额')" @keydown.esc="cancel">
               <template #suffix>Credits</template>
@@ -198,6 +222,22 @@ const inviteCode = ref("");
 const limitInputs = ref<InstanceType<typeof ElInput>[]>([]);
 const value = ref("");
 const editing = ref("");
+const roleNames = { producer: "项目与素材", editor: "项目协作", artist: "素材取用", restricted: "未授权" };
+const grant = ref<TeamMember["grant"]>();
+function nearLimit(person: TeamMember) {
+  return person.limitMicros && person.spentMicros !== null && person.reservedMicros !== null
+    && person.spentMicros + person.reservedMicros >= person.limitMicros * 0.8;
+}
+function editGrant(person: TeamMember) {
+  if (locked.value) return;
+  cancel();
+  editing.value = person.userId;
+  const shared = new Set(team.value?.projects.filter(item => item.shared).map(item => item.id));
+  grant.value = { role: person.grant.role, projectIds: person.grant.projectIds?.filter(id => shared.has(id)) ?? null };
+}
+function saveGrant() {
+  if (grant.value) void change({ action: "grant", userId: editing.value, grant: grant.value }, "已更新协作权限");
+}
 const loading = ref(false);
 const locked = computed(() => props.disabled || loading.value);
 const failure = ref("");
@@ -206,6 +246,7 @@ let controller: AbortController | undefined;
 let confirming = false;
 
 function cancel() {
+  grant.value = undefined;
   teamName.value = inviteCode.value = "";
   editing.value = value.value = failure.value = "";
 }
@@ -336,6 +377,7 @@ async function load(data?: Record<string, unknown>, success?: string, quiet = fa
       showInvite.value = !!result.team?.inviteCode && !result.team.members.length;
     }
     if (editing.value && !result.team?.members.some(person => person.userId === editing.value)) cancel();
+    if (grant.value && team.value?.revision !== result.team?.revision) cancel();
     dashboard.value = result;
   } catch (cause) {
     if (!signal.aborted) failure.value = cause instanceof Error ? cause.message : translate("团队操作失败，请刷新重试");
@@ -367,6 +409,14 @@ onBeforeUnmount(() => {
 <style lang="scss" scoped>
 .teamGroups {
   --teamPadding: 20px;
+  .roster article .grantForm fieldset {
+    border: 1px solid var(--el-border-color);
+    border-radius: 8px;
+    padding: 14px;
+    min-width: 0;
+    label { display: inline-flex; gap: 4px; margin: 6px 16px 6px 0; align-items: center; }
+    p { margin: 8px 0; color: var(--el-text-color-secondary); }
+  }
   --teamTint: color-mix(in srgb, var(--el-color-primary) 7%, var(--el-bg-color));
   --teamGrid: minmax(0, 1.3fr) minmax(0, 1.15fr) minmax(0, .75fr) auto;
   container-type: inline-size;

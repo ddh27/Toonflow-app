@@ -1,6 +1,7 @@
 import logger from "morgan";
 import express from "express";
 import cors from "cors";
+import { enterpriseEdition } from "@toonflow/multi-tenant-scaffold";
 import { dirname, resolve } from "node:path";
 import { lstat, readdir, unlink } from "@toonflow/file";
 import type { Request, Response, NextFunction } from "express";
@@ -102,7 +103,7 @@ export async function createApp({
   if (startup.mode === "multiTenant") {
     // 启动参数只决定本次运行模式，补写入口不能把临时指定的模式永久保存。
     const adminPath = startup.adminPath ?? (await updateStartupFile(dirname(conf.path), saved => ({
-      mode: "standalone", ...saved, adminPath: saved?.adminPath ?? createAdminPath(),
+      mode: enterpriseEdition ? "multiTenant" : "standalone", ...saved, adminPath: saved?.adminPath ?? createAdminPath(),
     }))).adminPath!;
     app.locals.multiTenant.adminPath = adminPath;
     app.use((req, res, next) => {
@@ -137,7 +138,7 @@ export async function createApp({
     await buildRoute();
     app.use(logger("dev"));
   }
-  app.use(cors());
+  if (!enterpriseEdition) app.use(cors());
   app.use(languageRequest);
   const { multiTenantAccess, prepareMultiTenant, moduleParser, moduleHandler } = await import("@/utils/multiTenant/runtime");
   app.locals.multiTenant.close = await prepareMultiTenant(webRoot);

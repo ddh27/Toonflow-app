@@ -10,6 +10,7 @@
     "./build/web": "./build/web.ts",
     "./build/package": "./build/package.ts",
     "./runtime": "./runtime.ts",
+    "./license": "./license.ts",
     "./extension": "./extension.ts",
     "./installer": "./installer.ts",
     "./admin": "./admin/index.vue",

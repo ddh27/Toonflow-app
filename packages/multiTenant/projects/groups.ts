@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { useAccounts } from "@toonflow/multi-tenant-scaffold";
+import { enterpriseEdition, useAccounts } from "@toonflow/multi-tenant-scaffold";
 import { z } from "zod";
 import type { TeamDashboard, TeamItem, TeamMember, TeamPage } from "./teamAdmin/contract";
-import { openGroups } from "./groupTables";
+import { allowsProject, openGroups } from "./groupTables";
 import type { ProjectService } from "./index";
 
 const teamVersion = { teamId: z.uuid(), revision: z.number().int().positive().max(2147483647) };
@@ -11,6 +11,13 @@ export const groupSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("join"), inviteCode: z.string().trim().regex(/^[A-Za-z0-9_-]{16}$/) }),
   z.strictObject({ action: z.literal("disband"), ...teamVersion }),
   z.strictObject({ action: z.literal("leave"), ...teamVersion }),
+  z.strictObject({
+    action: z.literal("grant"), ...teamVersion, userId: z.uuid(),
+    grant: z.strictObject({
+      role: z.enum(["producer", "editor", "artist", "restricted"]),
+      projectIds: z.array(z.uuid()).max(500).nullable(),
+    }),
+  }),
   z.strictObject({ action: z.literal("remove"), ...teamVersion, userId: z.uuid() }),
   z.strictObject({ action: z.literal("transfer"), ...teamVersion, userId: z.uuid() }),
   z.strictObject({ action: z.literal("cancelTransfer"), ...teamVersion }),
@@ -52,7 +59,7 @@ export function createGroups(directory: string, options: Options) {
     const account = await accounts.find(id, transaction);
     if (!account || account.role !== "user" || account.disabled) fail("成员不存在或已停用", 404);
   }
-  async function memberDetails(teamId: string, rows: Pick<TeamMember, "userId" | "limitMicros">[], userId?: string): Promise<TeamMember[]> {
+  async function memberDetails(teamId: string, rows: Pick<TeamMember, "userId" | "limitMicros" | "grant">[], userId?: string): Promise<TeamMember[]> {
     if (!rows.length) return [];
     const [names, usage] = await Promise.all([accounts.names(rows.map(row => row.userId)), options.teamUsage(teamId, userId)]);
     const byId = new Map(usage?.map(item => [item.userId, item]));
@@ -89,7 +96,8 @@ export function createGroups(directory: string, options: Options) {
         memberDetails(team.id, team.members, team.ownerUserId === userId ? undefined : userId),
         owner?.role === "user" && !owner.disabled ? options.workspace().sharedProjects(userId, team.ownerUserId, sharingId) : [],
       ]);
-      return { userId, team: { ...info, ownerName: owner?.userName ?? team.ownerUserId, members, projects } };
+      const visible = team.ownerUserId === userId ? projects : projects.filter(project => allowsProject(members[0].grant, project.id));
+      return { userId, team: { ...info, permissions: enterpriseEdition, ownerName: owner?.userName ?? team.ownerUserId, members, projects: visible } };
     },
     async execute(userId: string, data: GroupCommand) {
       const input = groupSchema.parse(data);
@@ -105,12 +113,35 @@ export function createGroups(directory: string, options: Options) {
       else if (input.action === "share" || input.action === "unshare") {
         await options.workspace().setSharing(userId, input.projectId, input.action === "share",
           trx => db.updateSharing(userId, input.teamId, input.revision, trx));
+      } else if (input.action === "grant") {
+        if (!enterpriseEdition) fail("企业版才能管理团队权限", 403);
+        const team = await db.dashboard(userId);
+        if (!team || team.id !== input.teamId || team.ownerUserId !== userId) return fail("仅队长可分配权限", 403);
+        const { role, projectIds } = input.grant;
+        if (role === "artist" || role === "restricted") input.grant.projectIds = [];
+        else if (projectIds?.length) {
+          const projects = await options.workspace().sharedProjects(userId, userId, team.sharingId);
+          const shared = new Set(projects.filter(item => item.shared).map(item => item.id));
+          if (projectIds.some(id => !shared.has(id))) fail("只能授权当前已共享的项目", 409);
+          input.grant.projectIds = [...new Set(projectIds)];
+        }
+        await db.updateMember(userId, input);
       } else if (input.action === "limit" || input.action === "leave" || input.action === "remove") await db.updateMember(userId, input);
       else await db.transferCaptain(userId, input, member);
       return { teamId: input.teamId };
     },
-    async canUseSharedProject(userId: string, ownerUserId: string, sharingId: string, transaction?: unknown) {
-      if (!await (await store()).canUseSharedProject(userId, ownerUserId, sharingId, transaction)) return false;
+    async imageTeam(userId: string, transaction?: unknown, publish = false) {
+      const team = await (await store()).imageTeam(userId, transaction, publish);
+      if (!team) return;
+      await member(userId, transaction);
+      if (team.ownerUserId !== userId) {
+        const owner = await accounts.find(team.ownerUserId, transaction);
+        if (owner?.role !== "user" || owner.disabled) return;
+      }
+      return team;
+    },
+    async canAccessProject(userId: string, ownerUserId: string, sharingId: string, projectId: string, transaction?: unknown) {
+      if (!await (await store()).canAccessProject(userId, ownerUserId, sharingId, projectId, transaction)) return false;
       const owner = await accounts.find(ownerUserId, transaction);
       return owner?.role === "user" && !owner.disabled;
     },

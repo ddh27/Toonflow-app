@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { enterpriseEdition } from "@toonflow/multi-tenant-scaffold";
 import { z } from "zod";
 import { getPublicModelId, getTargetKey, modelRouteSchema, modelRouteTargetSchema, modelRoutesSchema, modelRoutingRevisionSchema, modelUsageSchema, publicModelIdSchema, modelProviderSchema, modelProvidersSchema } from "./config";
 import type { AdminModelRouting, ManagedModelProvider, ModelProvider, ModelRoute, ModelRouteTarget, ModelRoutingSnapshot, ModelUsage, ProviderConfigurationSnapshot, RouteAvailability } from "./config";
@@ -149,6 +150,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
   }
 
   async function readCloud(revision: number): Promise<Cloud> {
+    if (enterpriseEdition) fail("企业版已关闭官方云模型", 403);
     const raw = await routeAccess(() => routing.readCloud(revision));
     if (!raw) fail("请先配置平台 Toonflow 云端凭据", 503);
     try { return options.cloud.parse(raw); }
@@ -196,7 +198,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
   async function available() {
     const snapshot = await read();
     const providers = await readProviders(snapshot.revision);
-    const cloud = snapshot.cloudConfigured ? await readCloud(snapshot.revision) : null;
+    const cloud = !enterpriseEdition && snapshot.cloudConfigured ? await readCloud(snapshot.revision) : null;
     const models: AvailableModel[] = [];
     const seen = new Set<string>();
     for (const type of modelTypes) {
@@ -238,6 +240,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
     if (snapshot !== undefined) {
       const parsed = executionSchema.safeParse(await routeAccess(() => routing.openExecution(snapshot)));
       if (!parsed.success) fail("媒体任务路由快照无效", 409);
+      if (enterpriseEdition && parsed.data.targets.some(item => item.target.target !== "backend")) fail("企业版不允许恢复官方云模型任务", 403);
       const { salePrice, ...savedRoute } = parsed.data.route;
       route = savedRoute;
       revision = parsed.data.revision;
@@ -421,6 +424,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
     available,
     async save(input: ModelRoute[], expectedRevision: number) {
       const routes = modelRoutesSchema.parse(input);
+      if (enterpriseEdition && routes.some(route => route.targets.some(item => item.target !== "backend"))) fail("企业版只允许本站供应商", 403);
       const revision = modelRoutingRevisionSchema.parse(expectedRevision);
       const current = await read();
       if (current.revision !== revision) fail("模型路由已被更新，请重新加载后再保存", 409);
@@ -482,6 +486,7 @@ export function createModelGateway<Upstreams extends ModelMap, Catalogs extends 
       return providerAccess(async () => managedProviderSchema.parse(await options.providers.inspect(input.kind, input.source, input.config, models)), 400);
     },
     async configureCloud(login: (() => Promise<string>) | undefined, expectedRevision: number, signal?: AbortSignal) {
+      if (enterpriseEdition) fail("企业版已关闭官方云模型", 403);
       const revision = modelRoutingRevisionSchema.parse(expectedRevision);
       const current = await read();
       if (current.revision !== revision) fail("模型路由已被更新，请重新加载后再保存", 409);

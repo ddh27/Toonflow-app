@@ -16,6 +16,7 @@ export function createAuth(dataDirectory: string) {
     async prepare() {},
     /** 后台总览里的成员数量；since 是统计“今日”的起点。 */
     overview: (since: number) => accounts.countMembers(since),
+    entitlement: accounts.entitlement,
     createUser: (userName: string, password: string) => accounts.createUser(userName, password),
     setUserDisabled: (id: string, disabled: boolean) => accounts.setUserDisabled(id, disabled),
     resetUserPassword: (id: string, password: string) => accounts.resetUserPassword(id, password),

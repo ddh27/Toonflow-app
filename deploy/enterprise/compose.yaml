@@ -1,0 +1,38 @@
+services:
+  studio:
+    image: ${COMPOSE_PROJECT_NAME:?请指定独立的站点项目名}/studio:2.1.0
+    build:
+      context: .
+      dockerfile: container
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 90s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
+    environment:
+      TOONFLOW_MODE: multiTenant
+      TOONFLOW_SERVER_LOOPBACK: "0"
+      TOONFLOW_ADVERTISE_LOOPBACK: "1"
+      TOONFLOW_SERVER_PORT: "10888"
+      TOONFLOW_MULTI_TENANT_SECRET_FILE: /run/secrets/siteKey
+    ports:
+      - "127.0.0.1:${STUDIO_PORT:-10888}:10888"
+    volumes:
+      - studioData:/app/data
+    secrets:
+      - siteKey
+    healthcheck:
+      test: ["CMD", "bun", "-e", "process.exit((await fetch('http://127.0.0.1:10888/api/multiTenant/ready')).ok ? 0 : 1)"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 90s
+secrets:
+  siteKey:
+    file: ${STUDIO_SECRETS:?请指定站点密钥目录}/siteKey
+volumes:
+  studioData:

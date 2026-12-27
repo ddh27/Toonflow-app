@@ -1,4 +1,5 @@
 import express from "express";
+import { enterpriseEdition } from "@toonflow/multi-tenant-scaffold";
 import type { Request, Response, NextFunction } from "express";
 import { posix } from "node:path";
 import { getAppOrigin } from "@/utils/mcp/control";
@@ -98,7 +99,19 @@ async function authorize(req: Request, res: Response, next: NextFunction, path: 
   if (/^\/api\/(agent|ai\/(generate|media\/generate))(\/|$)/.test(path)) {
     await modules.execution.assertReady();
   }
-  if (access.isPublic(request)) return next();
+  if (access.isPublic(request)) {
+    if (enterpriseEdition && res.locals.adminPath && path === "/api/multitenant/login" && req.method === "POST") {
+      const ip = (req.ip ?? "").slice(0, 64);
+      for (const module of registrations) {
+        if (!module.auditLoginFailure) continue;
+        pinModule(module.name);
+        res.once("finish", () => {
+          if (res.statusCode >= 400) module.auditLoginFailure?.(ip, res.statusCode);
+        });
+      }
+    }
+    return next();
+  }
   // 只公开了部分方法的路径（例如支付通知只收 GET、POST），其余方法谁都不能用：在认账号之前拒绝，所以不按角色给提示，也不记操作日志。
   const allowedMethods = access.methodNotAllowed(request);
   if (allowedMethods) {
@@ -158,7 +171,7 @@ export async function moduleHandler(req: Request, res: Response, next: NextFunct
 }
 
 // 登录、退出是公开接口，入口不认账号、也不记日志：由这两个接口认出账号后调用，管理员的照常记操作日志。
-// 不传账号时按当前会话认（退出前调用）。ACT: 登录失败时认不出操作人，不记。
+// 不传账号时按当前会话认（退出前调用）。企业后台的失败登录由入口单独记录，不推断账号。
 export async function auditAccount(req: Request, res: Response, user?: Identity | null) {
   if (!isEnabled()) return;
   const snapshot = currentModules();

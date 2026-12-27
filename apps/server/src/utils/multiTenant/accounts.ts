@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Request, Response } from "express";
-import { adminAccountSchema, createSecret, passwordSchema } from "@toonflow/multi-tenant-scaffold";
+import { readFile } from "@toonflow/file";
+import { adminAccountSchema, createSecret, enterpriseEdition, passwordSchema } from "@toonflow/multi-tenant-scaffold";
 import type { ListAccountOptions } from "@toonflow/multi-tenant-scaffold";
 import type { Identity } from "./context";
 import { accessControl, accounts, assertUserRequest, dataDirectory, requestIdentity, requireAdmin } from "./control";
@@ -28,14 +29,26 @@ function setSession(req: Request, res: Response, result: { user: Identity; token
   return { user: result.user };
 }
 
-// 启动参数 TOONFLOW_ADMIN_USER / TOONFLOW_ADMIN_PASSWORD：尚无管理员时创建首个管理员；已有这个管理员时把密码重置为参数里的值（管理员忘记密码时的找回办法）。
+// 普通版允许用启动参数重设管理员密码。企业版只在首次建站时读取初始密码。
 async function ensureAdmin() {
   const userName = process.env.TOONFLOW_ADMIN_USER;
-  const password = process.env.TOONFLOW_ADMIN_PASSWORD;
+  let password = process.env.TOONFLOW_ADMIN_PASSWORD;
   // 密码只在启动时使用一次，不留给后续加载的插件和子进程读取。
   delete process.env.TOONFLOW_ADMIN_USER;
   delete process.env.TOONFLOW_ADMIN_PASSWORD;
   const configured = await accessControl(() => accounts.isConfigured());
+  if (enterpriseEdition) {
+    // 企业版仅在建站时接收初始口令，重启不覆盖管理员在站内修改的密码。
+    if (configured) return;
+    const passwordFile = process.env.TOONFLOW_ADMIN_PASSWORD_FILE;
+    if (passwordFile) {
+      if (password) throw new Error("请只指定一种管理员初始密码来源");
+      password = (await readFile(passwordFile, "utf8")).replace(/\r?\n$/, "");
+    }
+    if (!userName || !password || password.length < 12 || !password.trim() || /[\r\n]/.test(password)) {
+      throw new Error("企业版首次启动须提供管理员账号和 12–128 位单行初始密码");
+    }
+  }
   if (!userName || !password) {
     if (!configured) console.warn("[多租户] 尚未创建管理员：请设置 TOONFLOW_ADMIN_USER 与 TOONFLOW_ADMIN_PASSWORD 后重新启动");
     return;

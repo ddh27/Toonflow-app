@@ -1,4 +1,6 @@
 import { resolve } from "node:path";
+import { readFile } from "@toonflow/file";
+import { assertDatabaseSecret, enterpriseEdition } from "@toonflow/multi-tenant-scaffold";
 import { createApp } from "./app";
 import { readStartup } from "@/utils/multiTenant/startup";
 import { siteRuntime } from "@/utils/multiTenant/siteRuntime";
@@ -12,7 +14,19 @@ const fromSource = import.meta.path.endsWith(".ts");
 const appDirectory = resolve(import.meta.dirname, fromSource ? "../../.." : "../..");
 const dataDirectory = process.env.TOONFLOW_DATA_DIR ?? resolve(appDirectory, "data");
 const webRoot = resolve(appDirectory, "build/web");
-const managed = !fromSource && process.env.TOONFLOW_CLUSTER !== "1" && !process.send &&
+if (enterpriseEdition) {
+  if (process.argv.includes("--deploy")) throw new Error("企业版请直接启动服务，不使用单机部署向导");
+  if (process.env.TOONFLOW_MODE && process.env.TOONFLOW_MODE !== "multiTenant") throw new Error("企业版只支持多租户模式");
+  const secretFile = process.env.TOONFLOW_MULTI_TENANT_SECRET_FILE;
+  if (secretFile) {
+    if (process.env.TOONFLOW_MULTI_TENANT_SECRET) throw new Error("请只指定一种站点密钥来源");
+    process.env.TOONFLOW_MULTI_TENANT_SECRET = (await readFile(secretFile, "utf8")).trim();
+  }
+  if (!process.env.TOONFLOW_MULTI_TENANT_SECRET?.trim()) throw new Error("企业版必须配置站点密钥，请指定 TOONFLOW_MULTI_TENANT_SECRET_FILE");
+  assertDatabaseSecret();
+}
+// 企业版随独立镜像或发行包更新，不加载通用站点更新目录。
+const managed = !enterpriseEdition && !fromSource && process.env.TOONFLOW_CLUSTER !== "1" && !process.send &&
   (process.argv[2] === "--deploy" || (await readStartup(dataDirectory)).mode === "multiTenant");
 const runtime = managed ? await siteRuntime(dataDirectory, appVersion, appDirectory) : undefined;
 const site = process.argv[2] === "--deploy"
@@ -22,7 +36,7 @@ const app = await createApp({
   webRoot,
   appVersion,
   dataDirectory: site?.directory ?? dataDirectory,
-  mode: site ? "multiTenant" : undefined,
+  mode: enterpriseEdition || site ? "multiTenant" : undefined,
   toolsRoot: resolve(appDirectory, "build/tools"),
   nodesRoot: resolve(appDirectory, "build/nodes"),
   extRoot: resolve(appDirectory, "build/ext"),
@@ -37,7 +51,8 @@ const { startAutomations, stopAutomations } = await import("./agent/runtime/auto
 const { startMobileLinkRuntime } = await import("./utils/mobileLink");
 const multiTenant = app.locals.multiTenant as { enabled: boolean; port: number; restarting?: boolean; close?: () => Promise<void>; stopUpdate?: () => Promise<void> };
 const listenPort = multiTenant.enabled ? multiTenant.port : realPort;
-const host = process.env.TOONFLOW_SERVER_LOOPBACK === "1" ? "127.0.0.1" : site?.host;
+const loopback = enterpriseEdition ? process.env.TOONFLOW_SERVER_LOOPBACK !== "0" : process.env.TOONFLOW_SERVER_LOOPBACK === "1";
+const host = loopback ? "127.0.0.1" : site?.host;
 const server = app.listen({ port: listenPort, host }, async (error?: Error) => {
   if (error) throw error;
   if (multiTenant.enabled) await runtime?.markStarted();
